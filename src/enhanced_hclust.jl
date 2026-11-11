@@ -248,7 +248,7 @@ function level_sort_key(
     for (value, position) in zip(level, positions)
         first_position_per_value[value] = min(get(first_position_per_value, value, position), position)
     end
-    return [first_position_per_value[value] for value in level]
+    return Int[first_position_per_value[value] for value in level]
 end
 
 ## Cluster by one level of groups, or by two when the entries are also assigned to subgroups nested in these groups.
@@ -274,7 +274,7 @@ end
 ## consistent indexing of it will do; a level specified by numbers is laid out in the order of these numbers.
 function level_index_per_entry(level::AbstractVector{<:AbstractString})::Vector{Int}
     index_per_value = Dict(value => index for (index, value) in enumerate(unique(level)))
-    return [index_per_value[value] for value in level]
+    return Int[index_per_value[value] for value in level]
 end
 
 function level_index_per_entry(level::AbstractVector{<:Integer})::Vector{Int}
@@ -371,8 +371,8 @@ function collapse_subgroups(
     htre::HclustTrees{T},
     metric::ReducibleMetric{T},
     groups::AbstractVector,
-    subgroups::AbstractVector,
-)::Vector{Int} where {T <: Real}
+    subgroups::AbstractVector{S},
+)::Vector{Int} where {T <: Real, S}
     group_index_per_entry = level_index_per_entry(groups)
     n_groups = maximum(group_index_per_entry)
 
@@ -381,11 +381,11 @@ function collapse_subgroups(
     # group may well number its own subgroups 1, 2, 3 just like the next group does.
     pair_per_entry = collect(zip(group_index_per_entry, subgroups))
     index_per_pair = Dict(pair => index for (index, pair) in enumerate(unique(pair_per_entry)))
-    subgroup_index_per_entry = [index_per_pair[pair] for pair in pair_per_entry]
+    subgroup_index_per_entry = Int[index_per_pair[pair] for pair in pair_per_entry]
     n_subgroups = length(index_per_pair)
 
     group_index_per_subgroup = Vector{Int}(undef, n_subgroups)
-    subgroup_per_subgroup = Vector{eltype(subgroups)}(undef, n_subgroups)
+    subgroup_per_subgroup = Vector{S}(undef, n_subgroups)
     for (pair, index) in index_per_pair
         group_index_per_subgroup[index] = pair[1]
         subgroup_per_subgroup[index] = pair[2]
@@ -400,8 +400,8 @@ function collapse_subgroups(
 
     # Collapse the trees of the subgroups of each group into a single tree, the same way. Numbered subgroups are placed
     # by their own numbers, which are only compared within a group.
-    group_index_of_tree = [group_index_per_subgroup[subgroup_index] for subgroup_index in subgroup_index_of_tree]
-    subgroup_of_tree = [subgroup_per_subgroup[subgroup_index] for subgroup_index in subgroup_index_of_tree]
+    group_index_of_tree = Int[group_index_per_subgroup[subgroup_index] for subgroup_index in subgroup_index_of_tree]
+    subgroup_of_tree = S[subgroup_per_subgroup[subgroup_index] for subgroup_index in subgroup_index_of_tree]
     place_subgroups(dd, htre, metric, subgroups, group_index_of_tree, subgroup_of_tree, n_groups)
 
     return group_index_of_tree
