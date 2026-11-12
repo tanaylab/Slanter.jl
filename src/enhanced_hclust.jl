@@ -278,7 +278,8 @@ function level_index_per_entry(level::AbstractVector{<:AbstractString})::Vector{
 end
 
 function level_index_per_entry(level::AbstractVector{<:Integer})::Vector{Int}
-    return copyto!(Vector{Int}(undef, length(level)), level)
+    index_per_value = Dict(value => index for (index, value) in enumerate(sort!(unique(level))))
+    return Int[index_per_value[value] for value in level]
 end
 
 ## Merge the trees of one group in the order of their positions; that is, `ordered_clustering` restricted to the trees
@@ -441,8 +442,8 @@ function hclust_grouped(
 )::HclustMerges{T} where {T <: Real}
     dd = copyto!(Matrix{T}(undef, size(d)...), d)
     htre = HclustTrees{T}(size(d, 1))
-    n_groups = maximum(groups)
-    group_of_tree = copyto!(Vector{Int}(undef, length(groups)), groups)
+    group_of_tree = level_index_per_entry(groups)
+    n_groups = maximum(group_of_tree)
     for group_index in 1:n_groups
         grouped_clustering(dd, htre, metric, group_of_tree, group_index)
     end
@@ -555,8 +556,8 @@ This is similar to `hclust` with the following extensions:
     order, but the tree is still constrained as above.
   - If `groups` is a vector of strings, then we first cluster all the entries for each group together, then combine the
     results. This is mutually exclusive with specifying an `order`.
-  - If `groups` is a vector of integers, they are expected to cover a range 1:N. We again cluster each group separately,
-    and then cluster the groups enforcing them to be in ascending order. Applying `branchorder` in this case will only
+  - If `groups` is a vector of integers, they need not be consecutive. We again cluster each group separately, and then
+    cluster the groups enforcing them to be in ascending order. Applying `branchorder` in this case will only
     reorder branches inside each group, preserving the ascending order between the groups.
 
 The `groups` and `order` parameters are mutually exclusive.

@@ -115,6 +115,13 @@ end
     @test length(labels_in_order(order, numbered_groups)) == n_groups
     @test length(labels_in_order(order, numbered_subgroups)) == n_subgroups
     @test length(labels_in_order(order, reused_subgroups)) == n_subgroups
+
+    # Numbered groups need not be consecutive; they are still laid out in the order of their numbers.
+    sparse_groups = [group == 1 ? 7 : 44 for group in numbered_groups]
+    for subgroups in (nothing, numbered_subgroups)
+        order = ehclust(distances; groups = sparse_groups, subgroups).order
+        @test labels_in_order(order, sparse_groups) == [7, 44]
+    end
 end
 
 @testset "reorder_hclust" begin
