@@ -3,6 +3,17 @@ uuid = "1cad5224-2ad1-4081-af24-4feffd23c4f4"
 authors = ["Oren Ben-Kiki <oren@ben-kiki.org>"]
 version = "0.1.0"
 
+[workspace]
+projects = [
+    "test",
+    "deps/aqua_env",
+    "deps/coverage_env",
+    "deps/document_env",
+    "deps/format_env",
+    "deps/jet_env",
+    "deps/lint_env",
+]
+
 [deps]
 Clustering = "aaaa29a8-35af-508c-8bc3-b662a17a0fe5"
 LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"

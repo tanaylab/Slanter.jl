@@ -9,24 +9,24 @@ using Clustering
 using LinearAlgebra
 
 import Clustering.assertdistancematrix
-import Clustering.AverageDistance  # NOLINT
+import Clustering.AverageDistance
 import Clustering.hclust_minimum
 import Clustering.hclust_perm
-import Clustering.HclustMerges  # NOLINT
-import Clustering.HclustTrees  # NOLINT
-import Clustering.MaximumDistance  # NOLINT
+import Clustering.HclustMerges
+import Clustering.HclustTrees
+import Clustering.MaximumDistance
 import Clustering.merge_trees!
-import Clustering.MinimalDistance  # NOLINT
+import Clustering.MinimalDistance
 import Clustering.nearest_neighbor
 import Clustering.nnodes
 import Clustering.ntrees
 import Clustering.orderbranches_barjoseph!
 import Clustering.orderbranches_r!
-import Clustering.ReducibleMetric  # NOLINT
+import Clustering.ReducibleMetric
 import Clustering.Symmetric
 import Clustering.tree_size
 import Clustering.update_distances_upon_merge!
-import Clustering.WardDistance  # NOLINT
+import Clustering.WardDistance
 
 ## Given a hierarchical cluster and some ideal positions of the leaves,
 ## reorder the branches so they will be the most compatible with these positions.
@@ -707,7 +707,7 @@ function ehclust(
     subgroups::Union{AbstractVector{<:AbstractString}, AbstractVector{<:Integer}, Nothing} = nothing,
 )::Hclust
     if uplo !== nothing
-        sd = Symmetric(d, uplo) # use upper/lower part of d  # NOJET # UNTESTED
+        sd = Symmetric(d, uplo) # use upper/lower part of d  # UNTESTED
     else
         assertdistancematrix(d)
         sd = d
