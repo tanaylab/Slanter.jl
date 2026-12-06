@@ -19,7 +19,6 @@ import Clustering.MinimalDistance
 import Clustering.nearest_neighbor
 import Clustering.nnodes
 import Clustering.ntrees
-import Clustering.orderbranches_barjoseph!
 import Clustering.orderbranches_r!
 import Clustering.ReducibleMetric
 import Clustering.Symmetric
@@ -108,6 +107,86 @@ function orderbranches_bypositions!(hmer::HclustMerges, positions::AbstractVecto
     end
 
     return nothing
+end
+
+## Order the branches of the tree by the Gruvaeus and Wainer method. Each merge places its two sub-trees so that their
+## nearest end leaves are next to each other, flipping either or both sub-trees as needed. The end leaves of each
+## sub-tree are tracked as it is flipped. Of equally near choices, the first wins, in this order: keeping both
+## sub-trees, flipping the left one, flipping the right one, and flipping both.
+function orderbranches_gruvaeus_wainer!(hmer::HclustMerges, d::AbstractMatrix)::Nothing
+    n_merges = nnodes(hmer) - 1
+    n_merges == 0 && return nothing
+
+    first_leaf_per_merge = Vector{Int}(undef, n_merges)
+    last_leaf_per_merge = Vector{Int}(undef, n_merges)
+    is_flipped_per_merge = zeros(Bool, n_merges)
+
+    for merge_index in 1:n_merges
+        left_node = hmer.mleft[merge_index]
+        right_node = hmer.mright[merge_index]
+        left_first, left_last = node_end_leaves(left_node, first_leaf_per_merge, last_leaf_per_merge)
+        right_first, right_last = node_end_leaves(right_node, first_leaf_per_merge, last_leaf_per_merge)
+
+        is_left_flipped = false
+        is_right_flipped = false
+        nearest_distance = d[left_last, right_first]
+        for (distance, is_left_flip, is_right_flip) in (
+            (d[left_first, right_first], true, false),
+            (d[left_last, right_last], false, true),
+            (d[left_first, right_last], true, true),
+        )
+            if distance < nearest_distance
+                nearest_distance = distance
+                is_left_flipped = is_left_flip
+                is_right_flipped = is_right_flip
+            end
+        end
+
+        if is_left_flipped
+            left_first, left_last = left_last, left_first
+            left_node > 0 && (is_flipped_per_merge[left_node] = true)
+        end
+        if is_right_flipped
+            right_first, right_last = right_last, right_first
+            right_node > 0 && (is_flipped_per_merge[right_node] = true)
+        end
+
+        first_leaf_per_merge[merge_index] = left_first
+        last_leaf_per_merge[merge_index] = right_last
+    end
+
+    ## A flipped sub-tree lists its leaves in reverse, and so does each sub-tree inside it.
+    order = Int[]
+    nodes_stack = [(n_merges, false)]
+    while !isempty(nodes_stack)
+        node, is_reversed = pop!(nodes_stack)
+        if node < 0
+            push!(order, -node)
+        else
+            is_reversed = is_reversed != is_flipped_per_merge[node]
+            if is_reversed
+                push!(nodes_stack, (hmer.mleft[node], is_reversed), (hmer.mright[node], is_reversed))
+            else
+                push!(nodes_stack, (hmer.mright[node], is_reversed), (hmer.mleft[node], is_reversed))
+            end
+        end
+    end
+
+    orderbranches_bypositions!(hmer, invperm(order))
+    return nothing
+end
+
+## The first and last leaves of a node of the tree, in its current orientation.
+function node_end_leaves(
+    node::Integer,
+    first_leaf_per_merge::AbstractVector{<:Integer},
+    last_leaf_per_merge::AbstractVector{<:Integer},
+)::Tuple{Int, Int}
+    if node < 0
+        return (-node, -node)
+    else
+        return (first_leaf_per_merge[node], last_leaf_per_merge[node])
+    end
 end
 
 function hclust_ordered(
@@ -602,6 +681,9 @@ This is similar to `hclust` with the following extensions:
     result; that is, we constrain the tree so that each node covers a continuous range of leaves (by this order). If you
     specify an explicit `branchorder`, this will rotate some nodes so the result will no longer be in the specified
     order, but the tree is still constrained as above.
+  - If `branchorder` is `:optimal` (or `:barjoseph`), then we reorder the branches by the Gruvaeus and Wainer method
+    (as R's `gclus::reorder.hclust` does). Each merge places its two sub-trees so that their nearest end leaves are next
+    to each other. This is a greedy heuristic, not the optimal leaf ordering of Bar-Joseph et al.
   - If `groups` is a vector of strings, then we first cluster all the entries for each group together, then combine the
     results. This is mutually exclusive with specifying an `order`.
   - If `groups` is a vector of integers, they need not be consecutive. We again cluster each group separately, and then
@@ -836,7 +918,7 @@ function ehclust(
     end
 
     if branchorder == :barjoseph || branchorder == :optimal
-        orderbranches_barjoseph!(hmer, sd)  # NOJET  # UNTESTED
+        orderbranches_gruvaeus_wainer!(hmer, sd)
     elseif branchorder == :r
         orderbranches_r!(hmer)
     elseif branchorder isa AbstractVector{<:Real}

@@ -252,6 +252,23 @@ end
     @test isapprox(clusters.heights, [1, 4, 220.5])
 end
 
+@testset "gruvaeus_wainer" begin
+    # The tree is (((1, 2), 3), 4). Leaf 1 is nearer to 3 than leaf 2 is, so placing 3 flips (1, 2) to (2, 1). Placing 4
+    # then compares its distances to the ends of that sub-tree as flipped, 2 and 3, and keeps it as is.
+    points = [0 1 -1.5 -0.5; 0 0 0 5]
+    clusters = ehclust(pairwise(Euclidean(), points; dims = 2); linkage = :ward, branchorder = :optimal)
+    @test clusters.order == [2, 1, 3, 4]
+    @test clusters.order == walked_leaves(clusters)
+
+    # The tree is ((1, 2), (3, 4)). The nearest ends of its sub-trees are 2 and the leaf of (3, 4) at 10. Each of these
+    # cases flips (3, 4) if the clustering placed its other leaf first.
+    for (points, order) in (([0 1 11 10], [1, 2, 4, 3]), ([0 1 10 11], [1, 2, 3, 4]))
+        clusters = ehclust(pairwise(Euclidean(), points; dims = 2); branchorder = :optimal)
+        @test clusters.order == order
+        @test clusters.order == walked_leaves(clusters)
+    end
+end
+
 @testset "grouped_named_subgroups_order" begin
     # The clustering places the subgroups of the second group as [4, 3]. Naming them the same as the subgroups of the
     # first group doesn't change this, because a subgroup is nested in its group.

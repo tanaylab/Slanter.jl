@@ -185,8 +185,12 @@
 <code>((1, 2), (3, 4))
 </code>. As a result, visualizations of similarities using naive clustering can be misleading.
 </p>
-<p>This situation is worse in Python or R than it is in Julia, which mercifully provides the 
-<code>:barjoseph
+<p>This situation is worse in Python or R than it is in Julia, where 
+<a href="index.html#Slanter.EnhancedHclust.ehclust">
+<code>ehclust
+</code>
+</a> provides the 
+<code>:optimal
 </code> method to reorder the branches. Still, the method here may be &quot;more suitable&quot; in specific circumstances (when the data depicts a clear gradient).
 </p>
 <p>
@@ -413,6 +417,16 @@
 </code> is specified, it must be a permutation of the 1:N leaf indices. This will be the final order of the result; that is, we constrain the tree so that each node covers a continuous range of leaves (by this order). If you specify an explicit 
 <code>branchorder
 </code>, this will rotate some nodes so the result will no longer be in the specified order, but the tree is still constrained as above.
+</li>
+<li>If 
+<code>branchorder
+</code> is 
+<code>:optimal
+</code> (or 
+<code>:barjoseph
+</code>), then we reorder the branches by the Gruvaeus and Wainer method (as R&#39;s 
+<code>gclus::reorder.hclust
+</code> does). Each merge places its two sub-trees so that their nearest end leaves are next to each other. This is a greedy heuristic, not the optimal leaf ordering of Bar-Joseph et al.
 </li>
 <li>If 
 <code>groups
