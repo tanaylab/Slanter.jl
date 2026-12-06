@@ -203,3 +203,33 @@ end
     @test reordered.order == [1]
     @test size(reordered.merges, 1) == 0
 end
+
+## The squared distances between points on a line, for the exact Ward heights of `:ward_presquared`: merging clusters
+## of sizes `m` and `n` whose centers are `c` apart gives the height `2 * m * n / (m + n) * c^2`.
+function squared_distances(points::AbstractVector{<:Real})::Matrix{Float64}
+    return Float64[(left - right)^2 for left in points, right in points]
+end
+
+@testset "grouped_exact_heights" begin
+    # Group A forces 0 and 10 together. The point 5 of group B sits at their center, so the merged tree is at 0 from
+    # it, closer than either of its points. The final merge with 20 is then at 2 * 3 * 1 / 4 * 15^2.
+    clusters = ehclust(squared_distances([0, 10, 5, 20]); linkage = :ward_presquared, groups = ["A", "A", "B", "C"])
+    @test isapprox(clusters.heights, [100, 100, 337.5])
+
+    # Average linkage on the plain distances: 0 and 10 merge at 10, the point 5 joins them at 5 (raised to 10, the
+    # height of the tree it joins), and 20 joins all three at the mean of 20, 10 and 15.
+    points = [0, 10, 5, 20]
+    distances = Float64[abs(left - right) for left in points, right in points]
+    clusters = ehclust(distances; linkage = :average, groups = ["A", "A", "B", "C"])
+    @test isapprox(clusters.heights, [10, 10, 15])
+end
+
+@testset "ordered_exact_merges" begin
+    # In the order [3, 1, 2, 4], the adjacent leaves 3 and 1 merge first (at 1), then 2 and 4 (at 4), then the two
+    # trees, whose centers are 0.5 and 11, at 2 * 2 * 2 / 4 * 10.5^2.
+    clusters = ehclust(squared_distances([1, 10, 0, 12]); linkage = :ward_presquared, order = [3, 1, 2, 4])
+    @test clusters.order == [3, 1, 2, 4]
+    @test Set(clusters.merges[1, :]) == Set([-3, -1])
+    @test Set(clusters.merges[2, :]) == Set([-2, -4])
+    @test isapprox(clusters.heights, [1, 4, 220.5])
+end

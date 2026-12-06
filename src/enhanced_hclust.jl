@@ -9,7 +9,6 @@ using Clustering
 using LinearAlgebra
 
 import Clustering.assertdistancematrix
-import Clustering.AverageDistance
 import Clustering.hclust_minimum
 import Clustering.hclust_perm
 import Clustering.HclustMerges
@@ -25,8 +24,51 @@ import Clustering.orderbranches_r!
 import Clustering.ReducibleMetric
 import Clustering.Symmetric
 import Clustering.tree_size
+import Clustering.update!
 import Clustering.update_distances_upon_merge!
-import Clustering.WardDistance
+
+## Ward and average linkage, with the exact Lance-Williams updates. Clustering.jl clamps each updated distance to at
+## least the smaller of the two old ones. That only guards against floating point errors when the merged trees are
+## nearest neighbors, but grouped and ordered clustering also merge trees that aren't, so the clamp would change their
+## exact distances.
+struct UnclampedWardDistance{T} <: ReducibleMetric{T}
+    UnclampedWardDistance(::AbstractMatrix{T}) where {T <: Real} = new{typeof(one(T) / 2)}()
+end
+
+struct UnclampedAverageDistance{T} <: ReducibleMetric{T}
+    UnclampedAverageDistance(::AbstractMatrix{T}) where {T <: Real} = new{typeof(one(T) / 2)}()
+end
+
+## Update the distance `d[k, i]` (`k < i`) after the `j`-th tree was merged into the `i`-th tree.
+@inline function update!(
+    ::UnclampedWardDistance{T},
+    d::AbstractMatrix{T},
+    k::Integer,
+    i::Integer,
+    d_ij::T,
+    d_kj::T,
+    ni::Integer,
+    nj::Integer,
+    nk::Integer,
+)::Nothing where {T <: Real}
+    @inbounds d[k, i] = ((ni + nk) * d[k, i] + (nj + nk) * d_kj - nk * d_ij) / (ni + nj + nk)
+    return nothing
+end
+
+@inline function update!(
+    ::UnclampedAverageDistance{T},
+    d::AbstractMatrix{T},
+    k::Integer,
+    i::Integer,
+    ::T,
+    d_kj::T,
+    ni::Integer,
+    nj::Integer,
+    ::Integer,
+)::Nothing where {T <: Real}
+    @inbounds d[k, i] = (ni * d[k, i] + nj * d_kj) / (ni + nj)
+    return nothing
+end
 
 ## Given a hierarchical cluster and some ideal positions of the leaves,
 ## reorder the branches so they will be the most compatible with these positions.
@@ -130,13 +172,22 @@ function ordered_clustering(
         ## update the distance matrix (while the trees are not merged yet)
         ## TODO: This isn't optimal. We only need the distances of adjacent trees.
         update_distances_upon_merge!(dd, metric, i -> tree_size(htre, i), NN_lo_tree, NN_hi_tree, last_tree)
-        merge_trees!(htre, NN_l_tree, NN_r_tree, NNmindist) # side effect: puts last_tree to NN_r_tree
+        merge_trees!(htre, NN_lo_tree, NN_hi_tree, NNmindist) # side effect: puts last_tree to NN_hi_tree
+
+        ## The left branch is the tree on the left in the order.
+        if NN_l_tree > NN_r_tree
+            merges = htre.merges
+            merges.mleft[end], merges.mright[end] = merges.mright[end], merges.mleft[end]
+        end
 
         htre.merges.heights[end] = max(htre.merges.heights[end], min_height)
 
-        position_of_tree[NN_r_tree] = position_of_tree[last_tree]
-        position_of_tree[position_of_tree .> NN_r_pos] .-= 1
+        ## The merged tree is left in `NN_lo_tree` and takes the left position of the two, and `NN_hi_tree` is
+        ## overwritten by the last tree, which `merge_trees!` moved into it.
+        position_of_tree[NN_lo_tree] = NN_r_pos - 1
+        position_of_tree[NN_hi_tree] = position_of_tree[last_tree]
         pop!(position_of_tree)
+        position_of_tree[position_of_tree .> NN_r_pos] .-= 1
 
         ## TODO: This probably isn't optimal either (at minimum, we should be able to avoid the memory allocation).
         tree_in_position = invperm(position_of_tree)
@@ -747,21 +798,21 @@ function ehclust(
         end
 
     elseif linkage == :average
-        if order !== nothing  # UNTESTED
-            hmer = hclust_ordered(sd, order, AverageDistance(sd))  # UNTESTED
-        elseif groups !== nothing  # UNTESTED
-            hmer = grouped_clustering_of(sd, groups, subgroups, AverageDistance(sd))  # UNTESTED
+        if order !== nothing
+            hmer = hclust_ordered(sd, order, UnclampedAverageDistance(sd))  # UNTESTED
+        elseif groups !== nothing
+            hmer = grouped_clustering_of(sd, groups, subgroups, UnclampedAverageDistance(sd))
         else
-            hmer = hclust_basic(sd, AverageDistance(sd))  # UNTESTED
+            hmer = hclust_basic(sd, UnclampedAverageDistance(sd))  # UNTESTED
         end
 
     elseif linkage == :ward_presquared
-        if order !== nothing  # UNTESTED
-            hmer = hclust_ordered(sd, order, WardDistance(sd))  # UNTESTED
-        elseif groups !== nothing  # UNTESTED
-            hmer = grouped_clustering_of(sd, groups, subgroups, WardDistance(sd))  # UNTESTED
+        if order !== nothing
+            hmer = hclust_ordered(sd, order, UnclampedWardDistance(sd))
+        elseif groups !== nothing
+            hmer = grouped_clustering_of(sd, groups, subgroups, UnclampedWardDistance(sd))
         else
-            hmer = hclust_basic(sd, WardDistance(sd))  # UNTESTED
+            hmer = hclust_basic(sd, UnclampedWardDistance(sd))  # UNTESTED
         end
 
     elseif linkage == :ward
@@ -771,11 +822,11 @@ function ehclust(
             sd .= abs2.(sd)  # UNTESTED
         end
         if order !== nothing
-            hmer = hclust_ordered(sd, order, WardDistance(sd))  # UNTESTED
+            hmer = hclust_ordered(sd, order, UnclampedWardDistance(sd))  # UNTESTED
         elseif groups !== nothing
-            hmer = grouped_clustering_of(sd, groups, subgroups, WardDistance(sd))  # UNTESTED
+            hmer = grouped_clustering_of(sd, groups, subgroups, UnclampedWardDistance(sd))  # UNTESTED
         else
-            hmer = hclust_basic(sd, WardDistance(sd))
+            hmer = hclust_basic(sd, UnclampedWardDistance(sd))
         end
         hmer.heights .= sqrt.(hmer.heights)
 
