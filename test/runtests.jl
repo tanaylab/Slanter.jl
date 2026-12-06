@@ -251,3 +251,13 @@ end
     @test Set(clusters.merges[2, :]) == Set([-2, -4])
     @test isapprox(clusters.heights, [1, 4, 220.5])
 end
+
+@testset "grouped_named_subgroups_order" begin
+    # The clustering places the subgroups of the second group as [4, 3]. Naming them the same as the subgroups of the
+    # first group doesn't change this, because a subgroup is nested in its group.
+    distances = squared_distances([0, 1, 10, 11])
+    for subgroups in (["x", "y", "z", "w"], ["a", "b", "a", "b"])
+        clusters = ehclust(distances; linkage = :ward_presquared, groups = [1, 1, 2, 2], subgroups)
+        @test clusters.order == [1, 2, 4, 3]
+    end
+end

@@ -291,11 +291,8 @@ function level_sort_key(level::AbstractVector{<:Integer}, ::AbstractVector{<:Int
     return level
 end
 
-function level_sort_key(
-    level::AbstractVector{<:AbstractString},
-    positions::AbstractVector{<:Integer},
-)::AbstractVector{<:Integer}
-    first_position_per_value = Dict{AbstractString, Int}()
+function level_sort_key(level::AbstractVector, positions::AbstractVector{<:Integer})::AbstractVector{<:Integer}
+    first_position_per_value = Dict{eltype(level), Int}()
     for (value, position) in zip(level, positions)
         first_position_per_value[value] = min(get(first_position_per_value, value, position), position)
     end
@@ -855,7 +852,12 @@ function ehclust(
     if groups isa AbstractVector{<:Integer} || subgroups isa AbstractVector{<:Integer}
         positions = hclust_perm(hmer)
         groups_key = level_sort_key(groups, positions)
-        subgroups_key = level_sort_key(subgroups, positions)
+        if subgroups isa AbstractVector{<:AbstractString}
+            ## A subgroup is nested in its group, so the same name in two groups is two different subgroups.
+            subgroups_key = level_sort_key(collect(zip(groups, subgroups)), positions)
+        else
+            subgroups_key = level_sort_key(subgroups, positions)
+        end
         branchorder = sortperm(collect(zip(groups_key, subgroups_key, positions)))
         orderbranches_bypositions!(hmer, invperm(branchorder))
     end
