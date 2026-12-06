@@ -259,11 +259,12 @@ end
 end
 
 @testset "gruvaeus_wainer" begin
-    # The tree is (((1, 2), 3), 4). Leaf 1 is nearer to 3 than leaf 2 is, so placing 3 flips (1, 2) to (2, 1). Placing 4
-    # then compares its distances to the ends of that sub-tree as flipped, 2 and 3, and keeps it as is.
+    # The tree is (((1, 2), 3), 4), and `:r` places each leaf before the sub-tree it is merged with. Leaf 1 is nearer to
+    # 3 than leaf 2 is, so placing 3 keeps (1, 2) as is, giving (3, 1, 2). Placing 4 then compares its distances to the
+    # ends of that sub-tree, 3 and 2, and keeps it as is.
     points = [0 1 -1.5 -0.5; 0 0 0 5]
     clusters = ehclust(pairwise(Euclidean(), points; dims = 2); linkage = :ward, branchorder = :optimal)
-    @test clusters.order == [2, 1, 3, 4]
+    @test clusters.order == [4, 3, 1, 2]
     @test clusters.order == walked_leaves(clusters)
 
     # The tree is ((1, 2), (3, 4)). The nearest ends of its sub-trees are 2 and the leaf of (3, 4) at 10. Each of these
@@ -273,6 +274,13 @@ end
         @test clusters.order == order
         @test clusters.order == walked_leaves(clusters)
     end
+
+    # The tree is ((1, 2), (3, 4)), and (3, 4) is the lower merge, so it starts on the left, as `:r` places it. The
+    # nearest ends of the sub-trees are 3 and 2, so the order is reversed. The clustering merges (1, 2) first, so
+    # starting from its own order would give (1, 2, 3, 4) instead.
+    clusters = ehclust(pairwise(Euclidean(), [0 2 10 11]; dims = 2); branchorder = :optimal)
+    @test clusters.order == [4, 3, 2, 1]
+    @test clusters.order == walked_leaves(clusters)
 end
 
 @testset "grouped_named_subgroups_order" begin

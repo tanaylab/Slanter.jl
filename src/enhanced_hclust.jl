@@ -683,7 +683,8 @@ This is similar to `hclust` with the following extensions:
     order, but the tree is still constrained as above.
   - If `branchorder` is `:optimal` (or `:barjoseph`), then we reorder the branches by the Gruvaeus and Wainer method
     (as R's `gclus::reorder.hclust` does). Each merge places its two sub-trees so that their nearest end leaves are next
-    to each other. This is a greedy heuristic, not the optimal leaf ordering of Bar-Joseph et al.
+    to each other. This is a greedy heuristic, not the optimal leaf ordering of Bar-Joseph et al. The branches start in
+    the order of `:r`, so the result depends only on the tree.
   - If `groups` is a vector of strings, then we first cluster all the entries for each group together, then combine the
     results. This is mutually exclusive with specifying an `order`.
   - If `groups` is a vector of integers, they need not be consecutive. We again cluster each group separately, and then
@@ -918,6 +919,7 @@ function ehclust(
     end
 
     if branchorder == :barjoseph || branchorder == :optimal
+        orderbranches_r!(hmer)
         orderbranches_gruvaeus_wainer!(hmer, sd)
     elseif branchorder == :r
         orderbranches_r!(hmer)
