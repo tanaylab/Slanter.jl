@@ -69,6 +69,12 @@ end
     @test slanted_orders(same; same_order = true) == ([3, 1, 5, 2, 4], [3, 1, 5, 2, 4])
 end
 
+@testset "slanted_orders_negative" begin
+    data = [1.0 -2.0; 3.0 4.0]
+    @test_throws ArgumentError slanted_orders(data; squared_order = false)
+    @test sort(slanted_orders(data)[1]) == [1, 2]
+end
+
 ## The distinct labels of the entries, in the order they appear in, which has one entry per label if (and only if) each
 ## label covers a contiguous range of the order.
 function labels_in_order(order::AbstractVector{<:Integer}, label_per_entry::AbstractVector)::Vector

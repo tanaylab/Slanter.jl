@@ -71,13 +71,15 @@ function slanted_orders(
 )::Tuple{AbstractVector{<:Integer}, AbstractVector{<:Integer}}
     @assert !same_order || (order_rows && order_cols)
     @assert !same_order || size(data, 1) == size(data, 2)
+    if !squared_order && any(<(0), data)
+        throw(ArgumentError("Negative data with squared_order=false"))
+    end
 
     best_rows_permutation = collect(1:size(data, 1))
     best_cols_permutation = collect(1:size(data, 2))
 
     if order_rows || order_cols
         squared_data = squared_order ? Float64.(data) .^ 2 : Float64.(data)
-        @assert minimum(squared_data) >= 0
 
         best_rows_permutation, best_cols_permutation = reorder_phase(
             squared_data,
