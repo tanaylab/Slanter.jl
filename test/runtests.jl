@@ -51,6 +51,24 @@ end
     @test slanted_moment <= same_moment < raw_moment
 end
 
+@testset "slanted_orders_exact" begin
+    # The orders SomeGraphs.js's slant computes for the same data.
+    mirrored = [1.0 8.0 3.0 8.0 1.0; 6.0 5.0 3.0 0.0 7.0; 0.0 2.0 3.0 3.0 2.0; 5.0 10.0 3.0 6.0 8.0]
+    @test slanted_orders(mirrored) == ([2, 4, 3, 1], [1, 5, 3, 2, 4])
+
+    both = [4.0 0.0 6.0 0.0 4.0; 9.0 8.0 6.0 3.0 10.0; 3.0 5.0 6.0 6.0 5.0; 8.0 2.0 6.0 9.0 0.0]
+    @test slanted_orders(both) == ([2, 1, 3, 4], [5, 2, 1, 3, 4])
+
+    same = [
+        9.0 5.0 0.0 5.0 9.0
+        3.0 2.0 0.0 8.0 4.0
+        8.0 10.0 0.0 0.0 10.0
+        2.0 7.0 0.0 3.0 5.0
+        7.0 4.0 0.0 6.0 0.0
+    ]
+    @test slanted_orders(same; same_order = true) == ([3, 1, 5, 2, 4], [3, 1, 5, 2, 4])
+end
+
 ## The distinct labels of the entries, in the order they appear in, which has one entry per label if (and only if) each
 ## label covers a contiguous range of the order.
 function labels_in_order(order::AbstractVector{<:Integer}, label_per_entry::AbstractVector)::Vector

@@ -56,6 +56,9 @@ gradient).
 # Returns
 
 A tuple with two vectors, which contain the order of the rows and the columns.
+
+When both the rows and the columns are reordered, the result is as good as its mirror (both orders reversed). Of the
+two, this returns the one closer to the original orders.
 """
 function slanted_orders(
     data::AbstractMatrix{<:Real};
@@ -73,7 +76,7 @@ function slanted_orders(
     best_cols_permutation = collect(1:size(data, 2))
 
     if order_rows || order_cols
-        squared_data = squared_order ? data .* data : data
+        squared_data = squared_order ? Float64.(data) .^ 2 : Float64.(data)
         @assert minimum(squared_data) >= 0
 
         best_rows_permutation, best_cols_permutation = reorder_phase(
@@ -97,9 +100,25 @@ function slanted_orders(
                 max_spin_count,
             )
         end
+
+        # A slant of both axes is as good as its mirror (both orders reversed), so which of the two it ends with would
+        # depend on rounding. Take the one closer to the original orders.
+        if order_rows && order_cols
+            mirrored_closeness = closeness(reverse(best_rows_permutation)) + closeness(reverse(best_cols_permutation))
+            if mirrored_closeness > closeness(best_rows_permutation) + closeness(best_cols_permutation)
+                best_rows_permutation = reverse(best_rows_permutation)
+                best_cols_permutation = reverse(best_cols_permutation)
+            end
+        end
     end
 
     return (best_rows_permutation, best_cols_permutation)
+end
+
+# How close the `permutation` is to the original order: the sum of each position times the index placed at it, which is
+# largest for the original order.
+function closeness(permutation::AbstractVector{<:Integer})::Int
+    return sum(position * index for (position, index) in enumerate(permutation); init = 0)
 end
 
 # Reorder the rows and/or columns of the `data`, which is in the order of the `base_rows_permutation` and the
@@ -114,119 +133,88 @@ function reorder_phase(
     max_spin_count::Integer,
 )::Tuple{AbstractVector{<:Integer}, AbstractVector{<:Integer}}
     rows_count, cols_count = size(data)
-    row_indices = collect(1:rows_count)
-    col_indices = collect(1:cols_count)
-    best_rows_permutation = base_rows_permutation
-    best_cols_permutation = base_cols_permutation
-    permutation = copy(base_rows_permutation)
     rows_permutation = copy(base_rows_permutation)
     cols_permutation = copy(base_cols_permutation)
-    spinning_rows_count = 0
-    spinning_cols_count = 0
-    spinning_same_count = 0
-    was_changed = true
-    error_rows = nothing
-    error_cols = nothing
-    error_same = nothing
+    best_rows_permutation = rows_permutation
+    best_cols_permutation = cols_permutation
+    best_error = nothing
+    spinning_count = 0
 
-    while was_changed
+    # Each spin sorts the rows, then the columns (or both together), by their ideal positions. The best spin is the one
+    # whose sorts have the least total error. A spin with no better error than the best adds to the spinning count.
+    while true
         was_changed = false
-        ideal_index = nothing
+        error = 0.0
 
-        if order_rows
-            # For each row, compute its ideal index based on weighted average
-            sum_indexed_rows = vec(sum(data .* transpose(col_indices); dims = 2))
-            sum_squared_rows = vec(sum(data; dims = 2))
-            sum_squared_rows[sum_squared_rows .<= 0] .= 1
-            ideal_row_index = sum_indexed_rows ./ sum_squared_rows
-
-            if same_order
-                ideal_index = ideal_row_index
-            else
-                ideal_row_index = ideal_row_index .* (rows_count / cols_count)
-                new_rows_permutation = sortperm(ideal_row_index)
-                error = new_rows_permutation .- ideal_row_index
-                new_error_rows = sum(error .* error)
-                new_changed = any(new_rows_permutation .!= row_indices)
-
-                if isnothing(error_rows) || new_error_rows < error_rows
-                    error_rows = new_error_rows
-                    spinning_rows_count = 0
-                    best_rows_permutation = rows_permutation[new_rows_permutation]
-                else
-                    spinning_rows_count += 1
-                end
-
-                if new_changed && spinning_rows_count < max_spin_count
-                    was_changed = true
-                    data = data[new_rows_permutation, :]
-                    rows_permutation = rows_permutation[new_rows_permutation]
-                    row_indices = collect(1:rows_count)  # Reset row indices
-                end
-            end
-        end
-
-        if order_cols
-            # For each column, compute its ideal index based on weighted average
-            sum_indexed_cols = vec(sum(data .* row_indices; dims = 1))
-            sum_squared_cols = vec(sum(data; dims = 1))
-            sum_squared_cols[sum_squared_cols .<= 0] .= 1
-            ideal_col_index = sum_indexed_cols ./ sum_squared_cols
-
-            if same_order
-                ideal_index = (ideal_index + ideal_col_index) ./ 2
-            else
-                ideal_col_index = ideal_col_index .* (cols_count / rows_count)
-                new_cols_permutation = sortperm(ideal_col_index)
-                error = new_cols_permutation .- ideal_col_index
-                new_error_cols = sum(error .* error)
-                new_changed = any(new_cols_permutation .!= col_indices)
-
-                if isnothing(error_cols) || new_error_cols < error_cols
-                    error_cols = new_error_cols
-                    spinning_cols_count = 0
-                    best_cols_permutation = cols_permutation[new_cols_permutation]
-                else
-                    spinning_cols_count += 1
-                end
-
-                if new_changed && spinning_cols_count < max_spin_count
-                    was_changed = true
-                    data = data[:, new_cols_permutation]
-                    cols_permutation = cols_permutation[new_cols_permutation]
-                    col_indices = collect(1:cols_count)  # Reset col indices
-                end
-            end
-        end
-
-        if !isnothing(ideal_index)
+        if same_order
+            ideal_index = (ideal_row_indices(data) .+ ideal_col_indices(data)) ./ 2
             new_permutation = sortperm(ideal_index)
-            error = new_permutation .- ideal_index
-            new_error_same = sum(error .* error)
-            new_changed = any(new_permutation .!= row_indices)
-
-            if isnothing(error_same) || new_error_same < error_same
-                error_same = new_error_same
-                spinning_same_count = 0
-                best_permutation = permutation[new_permutation]
-                best_rows_permutation = best_permutation
-                best_cols_permutation = best_permutation
-            else
-                spinning_same_count += 1
+            error += sort_error(ideal_index, new_permutation)
+            was_changed |= new_permutation != 1:rows_count
+            data = data[new_permutation, new_permutation]
+            rows_permutation = rows_permutation[new_permutation]
+            cols_permutation = rows_permutation
+        else
+            if order_rows
+                ideal_row_index = ideal_row_indices(data) .* (rows_count / cols_count)
+                new_rows_permutation = sortperm(ideal_row_index)
+                error += sort_error(ideal_row_index, new_rows_permutation)
+                was_changed |= new_rows_permutation != 1:rows_count
+                data = data[new_rows_permutation, :]
+                rows_permutation = rows_permutation[new_rows_permutation]
             end
 
-            if new_changed && spinning_same_count < max_spin_count
-                was_changed = true
-                data = data[new_permutation, new_permutation]
-                permutation = permutation[new_permutation]
-                rows_permutation = permutation
-                cols_permutation = permutation
-                row_indices = collect(1:rows_count)  # Reset row indices
-                col_indices = collect(1:cols_count)  # Reset col indices
+            if order_cols
+                ideal_col_index = ideal_col_indices(data) .* (cols_count / rows_count)
+                new_cols_permutation = sortperm(ideal_col_index)
+                error += sort_error(ideal_col_index, new_cols_permutation)
+                was_changed |= new_cols_permutation != 1:cols_count
+                data = data[:, new_cols_permutation]
+                cols_permutation = cols_permutation[new_cols_permutation]
             end
+        end
+
+        if best_error === nothing || error < best_error
+            best_error = error
+            spinning_count = 0
+            best_rows_permutation = rows_permutation
+            best_cols_permutation = cols_permutation
+        else
+            spinning_count += 1
+        end
+
+        if !was_changed || spinning_count >= max_spin_count
+            return (best_rows_permutation, best_cols_permutation)
         end
     end
-    return (best_rows_permutation, best_cols_permutation)
+end
+
+# The ideal position of each row of the `data`: the mean of the column positions, weighted by the row's values (zero for
+# a row without values).
+function ideal_row_indices(data::AbstractMatrix{<:Real})::Vector{Float64}
+    sum_indexed_rows = vec(sum(data .* transpose(1:size(data, 2)); dims = 2))
+    sum_squared_rows = vec(sum(data; dims = 2))
+    sum_squared_rows[sum_squared_rows .<= 0] .= 1
+    return sum_indexed_rows ./ sum_squared_rows
+end
+
+# The ideal position of each column of the `data`: the mean of the row positions, weighted by the column's values (zero
+# for a column without values).
+function ideal_col_indices(data::AbstractMatrix{<:Real})::Vector{Float64}
+    sum_indexed_cols = vec(sum(data .* (1:size(data, 1)); dims = 1))
+    sum_squared_cols = vec(sum(data; dims = 1))
+    sum_squared_cols[sum_squared_cols .<= 0] .= 1
+    return sum_indexed_cols ./ sum_squared_cols
+end
+
+# The error of the `permutation` that sorts the `ideal_index`: the squared distances between the position of each entry
+# and its ideal position, summed in order.
+function sort_error(ideal_index::AbstractVector{<:Real}, permutation::AbstractVector{<:Integer})::Float64
+    error = 0.0
+    for (position, index) in enumerate(permutation)
+        error += (position - ideal_index[index])^2
+    end
+    return error
 end
 
 # The `data` divided by the distance of each entry from the diagonal, which discounts the outliers far from it.
