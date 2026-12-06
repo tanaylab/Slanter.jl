@@ -45,7 +45,8 @@ clear gradient).
 
 # Parameters
 
-  - `data`: A rectangular matrix containing non-negative values (may be negative if `squared_order`).
+  - `data`: A rectangular matrix. If `squared_order`, the values are squared, so a negative value weighs as much as its
+    absolute value. Otherwise, the values can't be negative.
   - `order_rows`: Whether to reorder the rows.
   - `order_cols`: Whether to reorder the columns.
   - `squared_order`: Whether to reorder to minimize the l2 norm (otherwise minimizes the l1 norm).
