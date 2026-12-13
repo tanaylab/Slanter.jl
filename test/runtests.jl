@@ -281,6 +281,53 @@ end
     clusters = ehclust(pairwise(Euclidean(), [0 2 10 11]; dims = 2); branchorder = :optimal)
     @test clusters.order == [4, 3, 2, 1]
     @test clusters.order == walked_leaves(clusters)
+
+    # A single leaf has no merges to order.
+    @test ehclust(zeros(1, 1); branchorder = :optimal).order == [1]
+end
+
+@testset "gruvaeus_wainer_numbered_levels" begin
+    # Two named groups, each with the numbered subgroups 1 to 3 of one leaf each, so the order inside each group is
+    # fixed, and flipping a group keeps it. The groups may be swapped. In the first case the nearest fixed end leaves
+    # are the 3rd of B (at 10) and the 1st of A (at 2), so B comes first. In the second case they are the 3rd of A (at
+    # 2) and the 1st of B (at 10), so A comes first.
+    groups = ["A", "A", "A", "B", "B", "B"]
+    subgroups = [1, 2, 3, 1, 2, 3]
+    for (points, order) in (([2 1 0 12 11 10], [4, 5, 6, 1, 2, 3]), ([0 1 2 10 11 12], [1, 2, 3, 4, 5, 6]))
+        clusters = ehclust(pairwise(Euclidean(), points; dims = 2); branchorder = :optimal, groups, subgroups)
+        @test clusters.order == order
+        @test clusters.order == walked_leaves(clusters)
+    end
+
+    # Three named groups X (leaves 1, 2), Y (3, 4) and Z (5, 6), each with the numbered subgroups 1 and 2 of one leaf
+    # each. X and Y merge first, placed as X, Y since 2 is nearest to 3. Then the only near pair is 2 and 5, the end of
+    # X and the start of Z. Flipping the sub-tree of X and Y reverses the order of the groups but keeps the order inside
+    # each group, which brings X next to Z.
+    distances = [first_leaf == second_leaf ? 0.0 : 10.0 for first_leaf in 1:6, second_leaf in 1:6]
+    for (first_leaf, second_leaf, distance) in ((1, 2, 1), (3, 4, 1), (5, 6, 1), (2, 3, 2), (1, 4, 5), (2, 5, 3))
+        distances[first_leaf, second_leaf] = distances[second_leaf, first_leaf] = distance
+    end
+    clusters = ehclust(
+        distances;
+        branchorder = :optimal,
+        groups = ["X", "X", "Y", "Y", "Z", "Z"],
+        subgroups = [1, 2, 1, 2, 1, 2],
+    )
+    @test clusters.order == [3, 4, 1, 2, 5, 6]
+    @test clusters.order == walked_leaves(clusters)
+
+    # Two numbered groups of two leaves each. Their order is fixed, but each group may be flipped, so the nearest end
+    # leaves (at 0 and -1) are next to each other.
+    clusters = ehclust(pairwise(Euclidean(), [0 10 -1 20]; dims = 2); branchorder = :optimal, groups = [1, 1, 2, 2])
+    @test clusters.order == [2, 1, 3, 4]
+    @test clusters.order == walked_leaves(clusters)
+
+    # Named groups fix no order, so each group may be flipped, and the nearest end leaves (at 0 and -1) are next to each
+    # other.
+    distances = pairwise(Euclidean(), [0 10 -1 20]; dims = 2)
+    clusters = ehclust(distances; branchorder = :optimal, groups = ["A", "A", "B", "B"])
+    @test clusters.order == [2, 1, 3, 4]
+    @test clusters.order == walked_leaves(clusters)
 end
 
 @testset "grouped_named_subgroups_order" begin

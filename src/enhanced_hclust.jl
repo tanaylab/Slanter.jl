@@ -109,53 +109,182 @@ function orderbranches_bypositions!(hmer::HclustMerges, positions::AbstractVecto
     return nothing
 end
 
+## The numbered levels of the leaves, which fix the order of some of them. Two leaves in different numbered groups, or
+## in different numbered subgroups of the same group, keep the order of their numbers.
+struct NumberedLevels
+    group_per_leaf::Vector{Int}
+    subgroup_per_leaf::Vector{Int}
+    is_numbered_groups::Bool
+    is_numbered_subgroups::Bool
+end
+
+## The numbered levels of the `groups` and `subgroups`, or `nothing` if neither is numbered.
+function numbered_levels(
+    groups::Union{AbstractVector, Nothing},
+    subgroups::Union{AbstractVector, Nothing},
+)::Union{NumberedLevels, Nothing}
+    if groups === nothing
+        return nothing
+    end
+    is_numbered_groups = groups isa AbstractVector{<:Integer}
+    is_numbered_subgroups = subgroups isa AbstractVector{<:Integer}
+    if !is_numbered_groups && !is_numbered_subgroups
+        return nothing
+    else
+        group_per_leaf = level_index_per_entry(groups)
+        if subgroups === nothing
+            subgroup_per_leaf = zeros(Int, length(groups))
+        else
+            subgroup_per_leaf = level_index_per_entry(subgroups)
+        end
+        return NumberedLevels(group_per_leaf, subgroup_per_leaf, is_numbered_groups, is_numbered_subgroups)
+    end
+end
+
+## The (group, subgroup) pairs of the leaves of a node of the tree.
+function node_level_pairs(
+    node::Integer,
+    levels::NumberedLevels,
+    pairs_per_merge::Vector{Set{Tuple{Int, Int}}},
+)::Set{Tuple{Int, Int}}
+    if node < 0
+        return Set([(levels.group_per_leaf[-node], levels.subgroup_per_leaf[-node])])
+    else
+        return pairs_per_merge[node]
+    end
+end
+
+## Whether the numbered `levels` fix the order of some leaf of the `first_pairs` and some leaf of the `second_pairs`.
+function has_fixed_order(levels::NumberedLevels, first_pairs::AbstractSet, second_pairs::AbstractSet)::Bool
+    for (first_group, first_subgroup) in first_pairs
+        for (second_group, second_subgroup) in second_pairs
+            if first_group != second_group
+                if levels.is_numbered_groups
+                    return true
+                end
+            elseif first_subgroup != second_subgroup && levels.is_numbered_subgroups
+                return true
+            end
+        end
+    end
+    return false
+end
+
+## The ways a merge may place its two sub-trees, as whether it swaps them, flips the left one and flips the right one.
+## Of equally near choices, the first wins.
+const GRUVAEUS_WAINER_ARRANGEMENTS = (
+    (false, true, false),
+    (false, false, true),
+    (false, true, true),
+    (true, false, false),
+    (true, true, false),
+    (true, false, true),
+    (true, true, true),
+)
+
 ## Order the branches of the tree by the Gruvaeus and Wainer method. Each merge places its two sub-trees so that their
-## nearest end leaves are next to each other, flipping either or both sub-trees as needed. The end leaves of each
-## sub-tree are tracked as it is flipped. Of equally near choices, the first wins, in this order: keeping both
-## sub-trees, flipping the left one, flipping the right one, and flipping both.
-function orderbranches_gruvaeus_wainer!(hmer::HclustMerges, d::AbstractMatrix)::Nothing
+## nearest end leaves are next to each other, flipping either or both sub-trees, or swapping them, as needed. Of equally
+## near choices, the first wins, in this order: keeping both sub-trees, flipping the left one, flipping the right one,
+## flipping both, and then the same with the sub-trees swapped.
+##
+## Numbered `levels` (see `NumberedLevels`) keep the order of their numbers, which the tree must already be in. A merge
+## is forced if some leaf of one of its sub-trees has a fixed order with some leaf of the other, and is free otherwise.
+## A forced merge is never swapped. Flipping a sub-tree swaps each free merge in it and keeps the order of each forced
+## merge, so it is the mirror image of the sub-tree as far as the numbers allow. Each merge tracks its end leaves both
+## as placed and as flipped. Without numbered levels every merge is free, a flip is the mirror image, and a swap is
+## never nearer than the flips.
+function orderbranches_gruvaeus_wainer!(
+    hmer::HclustMerges,
+    d::AbstractMatrix,
+    levels::Union{NumberedLevels, Nothing},
+)::Nothing
     n_merges = nnodes(hmer) - 1
-    n_merges == 0 && return nothing
+    if n_merges == 0
+        return nothing
+    end
 
     first_leaf_per_merge = Vector{Int}(undef, n_merges)
     last_leaf_per_merge = Vector{Int}(undef, n_merges)
+    flipped_first_leaf_per_merge = Vector{Int}(undef, n_merges)
+    flipped_last_leaf_per_merge = Vector{Int}(undef, n_merges)
     is_flipped_per_merge = zeros(Bool, n_merges)
+    is_swapped_per_merge = zeros(Bool, n_merges)
+    is_forced_per_merge = zeros(Bool, n_merges)
+    pairs_per_merge = Vector{Set{Tuple{Int, Int}}}(undef, levels === nothing ? 0 : n_merges)
 
     for merge_index in 1:n_merges
         left_node = hmer.mleft[merge_index]
         right_node = hmer.mright[merge_index]
-        left_first, left_last = node_end_leaves(left_node, first_leaf_per_merge, last_leaf_per_merge)
-        right_first, right_last = node_end_leaves(right_node, first_leaf_per_merge, last_leaf_per_merge)
+        left_ends = node_end_leaves(left_node, first_leaf_per_merge, last_leaf_per_merge)
+        flipped_left_ends = node_end_leaves(left_node, flipped_first_leaf_per_merge, flipped_last_leaf_per_merge)
+        right_ends = node_end_leaves(right_node, first_leaf_per_merge, last_leaf_per_merge)
+        flipped_right_ends = node_end_leaves(right_node, flipped_first_leaf_per_merge, flipped_last_leaf_per_merge)
 
+        if levels !== nothing
+            left_pairs = node_level_pairs(left_node, levels, pairs_per_merge)
+            right_pairs = node_level_pairs(right_node, levels, pairs_per_merge)
+            is_forced_per_merge[merge_index] = has_fixed_order(levels, left_pairs, right_pairs)
+            pairs_per_merge[merge_index] = union(left_pairs, right_pairs)
+        end
+        is_forced = is_forced_per_merge[merge_index]
+
+        is_swapped = false
         is_left_flipped = false
         is_right_flipped = false
-        nearest_distance = d[left_last, right_first]
-        for (distance, is_left_flip, is_right_flip) in (
-            (d[left_first, right_first], true, false),
-            (d[left_last, right_last], false, true),
-            (d[left_first, right_last], true, true),
-        )
+        nearest_distance = d[left_ends[2], right_ends[1]]
+        for (is_swap, is_left_flip, is_right_flip) in GRUVAEUS_WAINER_ARRANGEMENTS
+            if is_swap && is_forced
+                continue
+            end
+            placed_left_first, placed_left_last = is_left_flip ? flipped_left_ends : left_ends
+            placed_right_first, placed_right_last = is_right_flip ? flipped_right_ends : right_ends
+            if is_swap
+                distance = d[placed_right_last, placed_left_first]
+            else
+                distance = d[placed_left_last, placed_right_first]
+            end
             if distance < nearest_distance
                 nearest_distance = distance
+                is_swapped = is_swap
                 is_left_flipped = is_left_flip
                 is_right_flipped = is_right_flip
             end
         end
 
-        if is_left_flipped
-            left_first, left_last = left_last, left_first
-            left_node > 0 && (is_flipped_per_merge[left_node] = true)
+        if is_left_flipped && left_node > 0
+            is_flipped_per_merge[left_node] = true
         end
-        if is_right_flipped
-            right_first, right_last = right_last, right_first
-            right_node > 0 && (is_flipped_per_merge[right_node] = true)
+        if is_right_flipped && right_node > 0
+            is_flipped_per_merge[right_node] = true
         end
 
-        first_leaf_per_merge[merge_index] = left_first
-        last_leaf_per_merge[merge_index] = right_last
+        ## The end leaves of each sub-tree as placed, and as flipped from there.
+        placed_left_ends, other_left_ends =
+            is_left_flipped ? (flipped_left_ends, left_ends) : (left_ends, flipped_left_ends)
+        placed_right_ends, other_right_ends =
+            is_right_flipped ? (flipped_right_ends, right_ends) : (right_ends, flipped_right_ends)
+        if is_swapped
+            is_swapped_per_merge[merge_index] = true
+            first_ends, second_ends = placed_right_ends, placed_left_ends
+            other_first_ends, other_second_ends = other_right_ends, other_left_ends
+        else
+            first_ends, second_ends = placed_left_ends, placed_right_ends
+            other_first_ends, other_second_ends = other_left_ends, other_right_ends
+        end
+
+        first_leaf_per_merge[merge_index] = first_ends[1]
+        last_leaf_per_merge[merge_index] = second_ends[2]
+        if is_forced
+            flipped_first_leaf_per_merge[merge_index] = other_first_ends[1]
+            flipped_last_leaf_per_merge[merge_index] = other_second_ends[2]
+        else
+            flipped_first_leaf_per_merge[merge_index] = other_second_ends[1]
+            flipped_last_leaf_per_merge[merge_index] = other_first_ends[2]
+        end
     end
 
-    ## A flipped sub-tree lists its leaves in reverse, and so does each sub-tree inside it.
+    ## A flipped sub-tree flips each sub-tree inside it. A flipped free merge lists its sub-trees in reverse, and a
+    ## flipped forced merge keeps their order. A swapped merge lists its right sub-tree first.
     order = Int[]
     nodes_stack = [(n_merges, false)]
     while !isempty(nodes_stack)
@@ -164,11 +293,15 @@ function orderbranches_gruvaeus_wainer!(hmer::HclustMerges, d::AbstractMatrix)::
             push!(order, -node)
         else
             is_reversed = is_reversed != is_flipped_per_merge[node]
-            if is_reversed
-                push!(nodes_stack, (hmer.mleft[node], is_reversed), (hmer.mright[node], is_reversed))
+            if is_swapped_per_merge[node]
+                first_node, second_node = hmer.mright[node], hmer.mleft[node]
             else
-                push!(nodes_stack, (hmer.mright[node], is_reversed), (hmer.mleft[node], is_reversed))
+                first_node, second_node = hmer.mleft[node], hmer.mright[node]
             end
+            if is_reversed && !is_forced_per_merge[node]
+                first_node, second_node = second_node, first_node
+            end
+            push!(nodes_stack, (second_node, is_reversed), (first_node, is_reversed))
         end
     end
 
@@ -668,7 +801,7 @@ function grouped_clustering(
 end
 
 """
-    ehclust(d::AbstractMatrix; [linkage], [uplo], [branchorder], [order]) -> Hclust
+    ehclust(d::AbstractMatrix; [linkage], [uplo], [branchorder], [order], [groups], [subgroups]) -> Hclust
 
 Enhanced [hclust]*https://github.com/JuliaStats/Clustering.jl/blob/master/src/hclust.jl).
 This is similar to `hclust` with the following extensions:
@@ -684,12 +817,18 @@ This is similar to `hclust` with the following extensions:
   - If `branchorder` is `:optimal` (or `:barjoseph`), then we reorder the branches by the Gruvaeus and Wainer method
     (as R's `gclus::reorder.hclust` does). Each merge places its two sub-trees so that their nearest end leaves are next
     to each other. This is a greedy heuristic, not the optimal leaf ordering of Bar-Joseph et al. The branches start in
-    the order of `:r`, so the result depends only on the tree.
+    the order of `:r`, so the result depends only on the tree. Numbered `groups` or `subgroups` keep the order of their
+    numbers. A merge whose two sub-trees the numbers order (e.g. two numbered subgroups) keeps them in that order. A
+    merge whose sub-trees no numbers order (e.g. two named groups) may also swap them. Flipping a sub-tree reverses the
+    order at each merge in it, except where the numbers order the merged sub-trees.
   - If `groups` is a vector of strings, then we first cluster all the entries for each group together, then combine the
     results. This is mutually exclusive with specifying an `order`.
   - If `groups` is a vector of integers, they need not be consecutive. We again cluster each group separately, and then
     cluster the groups enforcing them to be in ascending order. Applying `branchorder` in this case will only
     reorder branches inside each group, preserving the ascending order between the groups.
+  - If `subgroups` is also specified (it requires `groups`), then each group is clustered by its subgroups the same way.
+    Named subgroups are placed by the clustering, and numbered ones in ascending order inside their group. A subgroup
+    is nested in its group, so the same name or number in two groups is two different subgroups.
 
 The `groups` and `order` parameters are mutually exclusive.
 
@@ -918,10 +1057,8 @@ function ehclust(
         branchorder = :r
     end
 
-    if branchorder == :barjoseph || branchorder == :optimal
-        orderbranches_r!(hmer)
-        orderbranches_gruvaeus_wainer!(hmer, sd)
-    elseif branchorder == :r
+    is_gruvaeus_wainer = branchorder == :barjoseph || branchorder == :optimal
+    if is_gruvaeus_wainer || branchorder == :r
         orderbranches_r!(hmer)
     elseif branchorder isa AbstractVector{<:Real}
         @assert length(branchorder) == size(d, 1)
@@ -942,8 +1079,13 @@ function ehclust(
         else
             subgroups_key = level_sort_key(subgroups, positions)
         end
-        branchorder = sortperm(collect(zip(groups_key, subgroups_key, positions)))
-        orderbranches_bypositions!(hmer, invperm(branchorder))
+        level_order = sortperm(collect(zip(groups_key, subgroups_key, positions)))
+        orderbranches_bypositions!(hmer, invperm(level_order))
+    end
+
+    ## The Gruvaeus and Wainer method keeps the order of the numbered levels, so it comes after restoring it.
+    if is_gruvaeus_wainer
+        orderbranches_gruvaeus_wainer!(hmer, sd, numbered_levels(groups, subgroups))
     end
 
     return Hclust(hmer, linkage)
