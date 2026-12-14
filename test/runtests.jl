@@ -330,6 +330,96 @@ end
     @test clusters.order == walked_leaves(clusters)
 end
 
+# Points in 3 dimensions which don't depend on the random number generator.
+function fixed_points(n_points::Integer)::Matrix{Float64}
+    indices = 1:n_points
+    return Matrix(hcat(sin.(indices), cos.(1.3 .* indices), sin.(0.37 .* indices .^ 2))')
+end
+
+# The banded anti-Robinson cost of an order, as R's `DendSer::costBAR` computes it.
+function banded_anti_robinson_cost(distances::AbstractMatrix, order::AbstractVector{<:Integer})::Float64
+    n_leaves = length(order)
+    band = max(2, div(n_leaves, 5))
+    cost = 0.0
+    for second_position in 2:n_leaves, first_position in max(1, second_position - band):(second_position - 1)
+        cost +=
+            (band + 1 - (second_position - first_position)) * distances[order[first_position], order[second_position]]
+    end
+    return cost
+end
+
+@testset "banded_anti_robinson" begin
+    # The order R's `DendSer(tree, distances, cost = costBAR, GW = FALSE)` gives, where the tree is the `:optimal` one.
+    # With fewer than 300 leaves, each merge tries 7 moves.
+    distances = pairwise(Euclidean(), fixed_points(60); dims = 2)
+    clusters = ehclust(distances; linkage = :average, branchorder = :banded_anti_robinson)
+    @test clusters.order == [
+        #! format: off
+        25, 54, 48, 43, 10, 24, 29, 5, 4, 30, 49, 23, 11, 18, 35, 6, 47, 16, 50, 55,
+        36, 17, 12, 60, 41, 22, 3, 42, 37, 31, 56, 7, 46, 27, 26, 8, 21, 13, 9, 59,
+        20, 14, 39, 44, 38, 34, 53, 58, 1, 33, 15, 19, 28, 57, 52, 40, 45, 32, 51, 2,
+        #! format: on
+    ]
+    @test clusters.order == walked_leaves(clusters)
+
+    # The same with 300 leaves, where each merge tries 2 moves. `DendSer` also mirrors the whole order. This doesn't
+    # change the cost, but rounding errors make it seem lower.
+    distances = pairwise(Euclidean(), fixed_points(300); dims = 2)
+    clusters = ehclust(distances; linkage = :ward, branchorder = :banded_anti_robinson)
+    @test clusters.order == reverse([
+        #! format: off
+        92, 5, 193, 30, 86, 199, 294, 29, 150, 111, 24, 218, 131, 4, 299, 232, 251, 217, 154, 270,
+        300, 237, 174, 212, 43, 281, 112, 155, 87, 48, 106, 73, 213, 169, 10, 276, 280, 295, 242, 198,
+        179, 63, 54, 236, 25, 286, 192, 226, 245, 248, 91, 204, 170, 141, 151, 126, 252, 101, 9, 208,
+        164, 271, 266, 246, 203, 184, 247, 102, 159, 96, 39, 14, 20, 178, 83, 115, 202, 291, 284, 260,
+        139, 214, 279, 103, 272, 127, 190, 71, 8, 240, 108, 177, 26, 65, 128, 133, 109, 46, 7, 166,
+        258, 273, 239, 171, 27, 152, 70, 210, 21, 90, 84, 153, 147, 148, 119, 104, 31, 123, 113, 182,
+        129, 79, 282, 56, 205, 211, 224, 100, 37, 42, 80, 244, 118, 206, 268, 163, 98, 238, 180, 200,
+        287, 17, 162, 249, 293, 142, 274, 74, 124, 250, 168, 161, 18, 156, 61, 55, 230, 288, 263, 99,
+        225, 36, 181, 143, 269, 137, 187, 219, 256, 130, 68, 49, 275, 149, 62, 67, 136, 194, 125, 188,
+        231, 262, 11, 93, 23, 105, 243, 175, 117, 257, 144, 81, 255, 35, 6, 69, 207, 289, 186, 167,
+        75, 94, 50, 264, 195, 220, 283, 201, 176, 229, 12, 138, 85, 60, 41, 157, 22, 66, 292, 3,
+        13, 173, 267, 88, 110, 16, 132, 47, 185, 233, 120, 59, 122, 296, 298, 235, 95, 216, 158, 278,
+        215, 89, 234, 172, 297, 254, 191, 51, 32, 114, 196, 2, 259, 253, 277, 76, 45, 40, 221, 134,
+        197, 64, 209, 52, 146, 28, 57, 107, 72, 135, 19, 1, 183, 265, 33, 228, 165, 78, 241, 15,
+        222, 77, 140, 121, 285, 227, 58, 290, 145, 34, 97, 53, 116, 223, 261, 38, 44, 160, 189, 82,
+        #! format: on
+    ])
+    @test clusters.order == walked_leaves(clusters)
+
+    # Both orders of two leaves have the same cost, so the `:optimal` order stays. A single leaf has no merges to order.
+    distances = pairwise(Euclidean(), [0 1]; dims = 2)
+    @test ehclust(distances; branchorder = :banded_anti_robinson).order ==
+          ehclust(distances; branchorder = :optimal).order
+    @test ehclust(zeros(1, 1); branchorder = :banded_anti_robinson).order == [1]
+end
+
+@testset "banded_anti_robinson_numbered_levels" begin
+    # Named groups with numbered subgroups, and numbered groups. Each has a case with fewer than 300 leaves (7 moves per
+    # merge) and one with 300 leaves (2 moves per merge). The numbers keep their order, and the cost is lower than for
+    # `:optimal`.
+    for n_points in (60, 300)
+        distances = pairwise(Euclidean(), fixed_points(n_points); dims = 2)
+        group_per_point = [mod(index, 4) + 1 for index in 1:n_points]
+        subgroup_per_point = [mod(div(index, 7), 3) + 1 for index in 1:n_points]
+        named_groups = ["G$(group)" for group in group_per_point]
+        for (groups, subgroups) in ((named_groups, subgroup_per_point), (group_per_point, nothing))
+            optimal = ehclust(distances; linkage = :ward, branchorder = :optimal, groups, subgroups)
+            clusters = ehclust(distances; linkage = :ward, branchorder = :banded_anti_robinson, groups, subgroups)
+            if subgroups === nothing
+                @test issorted(groups[clusters.order])
+            else
+                for group in unique(groups)
+                    @test issorted([subgroups[leaf] for leaf in clusters.order if groups[leaf] == group])
+                end
+            end
+            @test clusters.order == walked_leaves(clusters)
+            @test banded_anti_robinson_cost(distances, clusters.order) <
+                  banded_anti_robinson_cost(distances, optimal.order)
+        end
+    end
+end
+
 @testset "grouped_named_subgroups_order" begin
     # The clustering places the subgroups of the second group as [4, 3]. Naming them the same as the subgroups of the
     # first group doesn't change this, because a subgroup is nested in its group.

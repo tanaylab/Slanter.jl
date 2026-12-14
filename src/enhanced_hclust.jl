@@ -170,6 +170,23 @@ function has_fixed_order(levels::NumberedLevels, first_pairs::AbstractSet, secon
     return false
 end
 
+## Whether each merge of the tree is forced, that is, whether some leaf of one of its sub-trees has a fixed order with
+## some leaf of the other.
+function forced_per_merge(hmer::HclustMerges, levels::Union{NumberedLevels, Nothing})::Vector{Bool}
+    n_merges = nnodes(hmer) - 1
+    is_forced_per_merge = zeros(Bool, n_merges)
+    if levels !== nothing
+        pairs_per_merge = Vector{Set{Tuple{Int, Int}}}(undef, n_merges)
+        for merge_index in 1:n_merges
+            left_pairs = node_level_pairs(hmer.mleft[merge_index], levels, pairs_per_merge)
+            right_pairs = node_level_pairs(hmer.mright[merge_index], levels, pairs_per_merge)
+            is_forced_per_merge[merge_index] = has_fixed_order(levels, left_pairs, right_pairs)
+            pairs_per_merge[merge_index] = union(left_pairs, right_pairs)
+        end
+    end
+    return is_forced_per_merge
+end
+
 ## The ways a merge may place its two sub-trees, as whether it swaps them, flips the left one and flips the right one.
 ## Of equally near choices, the first wins.
 const GRUVAEUS_WAINER_ARRANGEMENTS = (
@@ -209,8 +226,7 @@ function orderbranches_gruvaeus_wainer!(
     flipped_last_leaf_per_merge = Vector{Int}(undef, n_merges)
     is_flipped_per_merge = zeros(Bool, n_merges)
     is_swapped_per_merge = zeros(Bool, n_merges)
-    is_forced_per_merge = zeros(Bool, n_merges)
-    pairs_per_merge = Vector{Set{Tuple{Int, Int}}}(undef, levels === nothing ? 0 : n_merges)
+    is_forced_per_merge = forced_per_merge(hmer, levels)
 
     for merge_index in 1:n_merges
         left_node = hmer.mleft[merge_index]
@@ -219,13 +235,6 @@ function orderbranches_gruvaeus_wainer!(
         flipped_left_ends = node_end_leaves(left_node, flipped_first_leaf_per_merge, flipped_last_leaf_per_merge)
         right_ends = node_end_leaves(right_node, first_leaf_per_merge, last_leaf_per_merge)
         flipped_right_ends = node_end_leaves(right_node, flipped_first_leaf_per_merge, flipped_last_leaf_per_merge)
-
-        if levels !== nothing
-            left_pairs = node_level_pairs(left_node, levels, pairs_per_merge)
-            right_pairs = node_level_pairs(right_node, levels, pairs_per_merge)
-            is_forced_per_merge[merge_index] = has_fixed_order(levels, left_pairs, right_pairs)
-            pairs_per_merge[merge_index] = union(left_pairs, right_pairs)
-        end
         is_forced = is_forced_per_merge[merge_index]
 
         is_swapped = false
@@ -320,6 +329,512 @@ function node_end_leaves(
     else
         return (first_leaf_per_merge[node], last_leaf_per_merge[node])
     end
+end
+
+## The banded anti-Robinson branch order (Earle and Hurley, "Advances in dendrogram seriation for application to
+## visualization", JCGS 2015, as in R's `DendSer`). The cost of an order adds the distance of each two leaves at most
+## `band` positions apart, weighted by `band + 1` minus their offset, with `band` a fifth of the leaves (at least 2).
+## Starting from the Gruvaeus and Wainer order, each pass visits the merges from the root down. Each merge tries some
+## moves, and keeps the one which lowers the cost the most, if any. With fewer than `BANDED_ANTI_ROBINSON_MANY_LEAVES`
+## leaves, the moves are every mix of flipping the first sub-tree, the second one and the whole merge. Otherwise they
+## are flipping the merge and swapping its sub-trees. The search stops after a pass which keeps no move, or which lowers
+## the cost by less than `BANDED_ANTI_ROBINSON_MIN_PASS_GAIN` of it, or after `BANDED_ANTI_ROBINSON_MAX_PASSES` passes.
+const BANDED_ANTI_ROBINSON_MANY_LEAVES = 300
+const BANDED_ANTI_ROBINSON_MAX_PASSES = 10
+const BANDED_ANTI_ROBINSON_MIN_PASS_GAIN = 1e-3
+
+## The moves of a merge with few leaves, as whether they flip its first sub-tree, its second one, and then the whole
+## merge, in the order of `DendSer`. Of equally good moves, the first wins.
+const FEW_LEAVES_MOVES = (
+    (false, false, true),
+    (true, false, true),
+    (false, true, true),
+    (true, true, true),
+    (true, false, false),
+    (false, true, false),
+    (true, true, false),
+)
+
+## The state of the banded anti-Robinson search. The distances are kept in the current order of the leaves, so the
+## change in cost of a move reads only the pairs it changes. They are kept as `Float32` to halve the memory they take,
+## and changes in cost are summed as `Float64`. Each merge knows which of its sub-trees is placed first, and where it
+## starts. A flip of a merge is pending until the merge is visited, and then passes to its sub-trees.
+struct BandedAntiRobinsonState
+    ordered_distances::Matrix{Float32}
+    order::Vector{Int}
+    band::Int
+    is_forced_per_merge::Vector{Bool}
+    is_forced_inside_per_merge::Vector{Bool}
+    size_per_merge::Vector{Int}
+    first_node_per_merge::Vector{Int}
+    second_node_per_merge::Vector{Int}
+    start_per_merge::Vector{Int}
+    is_pending_flip_per_merge::Vector{Bool}
+    position_per_leaf::Vector{Int}
+end
+
+## Order the branches of the tree by the banded anti-Robinson cost. Each merge of the tree must place its left sub-tree
+## first, as `orderbranches_bypositions!` does. Numbered `levels` (see `NumberedLevels`) keep the order of their
+## numbers, which the tree must already be in. A forced merge is never swapped, and a flip keeps the
+## order of each forced merge in it, as in `orderbranches_gruvaeus_wainer!`.
+function orderbranches_banded_anti_robinson!(
+    hmer::HclustMerges,
+    d::AbstractMatrix,
+    levels::Union{NumberedLevels, Nothing},
+)::Nothing
+    n_leaves = nnodes(hmer)
+    if n_leaves < 2
+        return nothing
+    end
+
+    state = banded_anti_robinson_state(hmer, d, levels)
+    is_few_leaves = n_leaves < BANDED_ANTI_ROBINSON_MANY_LEAVES
+    cost = ordered_cost(state)
+    for _ in 1:BANDED_ANTI_ROBINSON_MAX_PASSES
+        pass_change, n_kept_moves = banded_anti_robinson_pass!(state, is_few_leaves)
+        is_small_gain = -pass_change < BANDED_ANTI_ROBINSON_MIN_PASS_GAIN * cost
+        cost += pass_change
+        if n_kept_moves == 0 || is_small_gain
+            break
+        end
+    end
+
+    orderbranches_bypositions!(hmer, invperm(state.order))
+    return nothing
+end
+
+function banded_anti_robinson_state(
+    hmer::HclustMerges,
+    d::AbstractMatrix,
+    levels::Union{NumberedLevels, Nothing},
+)::BandedAntiRobinsonState
+    n_leaves = nnodes(hmer)
+    n_merges = n_leaves - 1
+    order = invperm(hclust_perm(hmer))
+
+    ordered_distances = Matrix{Float32}(undef, n_leaves, n_leaves)
+    for column in 1:n_leaves
+        column_leaf = order[column]
+        for row in 1:n_leaves
+            ordered_distances[row, column] = d[order[row], column_leaf]
+        end
+    end
+
+    is_forced_per_merge = forced_per_merge(hmer, levels)
+    is_forced_inside_per_merge = copy(is_forced_per_merge)
+    size_per_merge = Vector{Int}(undef, n_merges)
+    for merge_index in 1:n_merges
+        left_node = hmer.mleft[merge_index]
+        right_node = hmer.mright[merge_index]
+        size_per_merge[merge_index] = node_size(left_node, size_per_merge) + node_size(right_node, size_per_merge)
+        for node in (left_node, right_node)
+            if node > 0 && is_forced_inside_per_merge[node]
+                is_forced_inside_per_merge[merge_index] = true
+            end
+        end
+    end
+
+    return BandedAntiRobinsonState(
+        ordered_distances,
+        order,
+        max(2, div(n_leaves, 5)),
+        is_forced_per_merge,
+        is_forced_inside_per_merge,
+        size_per_merge,
+        copy(hmer.mleft),
+        copy(hmer.mright),
+        zeros(Int, n_merges),
+        zeros(Bool, n_merges),
+        zeros(Int, n_leaves),
+    )
+end
+
+## The number of leaves of a node of the tree.
+function node_size(node::Integer, size_per_merge::AbstractVector{<:Integer})::Int
+    if node < 0
+        return 1
+    else
+        return size_per_merge[node]
+    end
+end
+
+## The banded anti-Robinson cost of the current order.
+function ordered_cost(state::BandedAntiRobinsonState)::Float64
+    ordered_distances = state.ordered_distances
+    band = state.band
+    cost = 0.0
+    for column in 2:size(ordered_distances, 1)
+        for row in max(1, column - band):(column - 1)
+            cost += (band + 1 - (column - row)) * ordered_distances[row, column]
+        end
+    end
+    return cost
+end
+
+## One pass of the banded anti-Robinson search, from the root down. Returns the change in cost and the number of kept
+## moves.
+function banded_anti_robinson_pass!(state::BandedAntiRobinsonState, is_few_leaves::Bool)::Tuple{Float64, Int}
+    n_merges = length(state.size_per_merge)
+    pass_change = 0.0
+    n_kept_moves = 0
+    state.start_per_merge[n_merges] = 1
+    for merge_index in n_merges:-1:1
+        resolve_pending_flip!(state, merge_index)
+        if is_few_leaves
+            move_change = move_few_leaves_merge!(state, merge_index)
+        else
+            move_change = move_many_leaves_merge!(state, merge_index)
+        end
+        if move_change < 0
+            pass_change += move_change
+            n_kept_moves += 1
+        end
+
+        start = state.start_per_merge[merge_index]
+        first_node = state.first_node_per_merge[merge_index]
+        second_node = state.second_node_per_merge[merge_index]
+        if first_node > 0
+            state.start_per_merge[first_node] = start
+        end
+        if second_node > 0
+            state.start_per_merge[second_node] = start + node_size(first_node, state.size_per_merge)
+        end
+    end
+    return (pass_change, n_kept_moves)
+end
+
+## Apply the pending flip of a merge: a free merge swaps which sub-tree is placed first, and the flip passes to both
+## sub-trees.
+function resolve_pending_flip!(state::BandedAntiRobinsonState, merge_index::Integer)::Nothing
+    if state.is_pending_flip_per_merge[merge_index]
+        state.is_pending_flip_per_merge[merge_index] = false
+        if !state.is_forced_per_merge[merge_index]
+            swap_merge_nodes!(state, merge_index)
+        end
+        toggle_pending_flip!(state, state.first_node_per_merge[merge_index])
+        toggle_pending_flip!(state, state.second_node_per_merge[merge_index])
+    end
+    return nothing
+end
+
+function toggle_pending_flip!(state::BandedAntiRobinsonState, node::Integer)::Nothing
+    if node > 0
+        state.is_pending_flip_per_merge[node] = !state.is_pending_flip_per_merge[node]
+    end
+    return nothing
+end
+
+function swap_merge_nodes!(state::BandedAntiRobinsonState, merge_index::Integer)::Nothing
+    state.first_node_per_merge[merge_index], state.second_node_per_merge[merge_index] =
+        state.second_node_per_merge[merge_index], state.first_node_per_merge[merge_index]
+    return nothing
+end
+
+## Try the moves of a merge of a tree with many leaves: flipping the merge, or swapping its sub-trees. Keep the better
+## one if it lowers the cost, and return its change in cost (or zero).
+function move_many_leaves_merge!(state::BandedAntiRobinsonState, merge_index::Integer)::Float64
+    start = state.start_per_merge[merge_index]
+    stop = start + state.size_per_merge[merge_index] - 1
+    split = start + node_size(state.first_node_per_merge[merge_index], state.size_per_merge)
+
+    if state.is_forced_inside_per_merge[merge_index]
+        flipped_positions = flipped_node_positions(state, merge_index, start)
+        flip_change = moved_change(state, start, stop, flipped_positions)
+    else
+        flipped_positions = nothing
+        flip_change = mirror_change(state, start, stop)
+    end
+
+    if state.is_forced_per_merge[merge_index] || stop - start == 1
+        swap_change = Inf
+    else
+        swap_change = swapped_change(state, start, split, stop)
+    end
+
+    if flip_change <= swap_change && flip_change < 0
+        if flipped_positions === nothing
+            reverse_positions!(state, start, stop)
+        else
+            move_positions!(state, start, flipped_positions)
+        end
+        flip_merge!(state, merge_index)
+        return flip_change
+    elseif swap_change < flip_change && swap_change < 0
+        reverse_positions!(state, start, split - 1)
+        reverse_positions!(state, split, stop)
+        reverse_positions!(state, start, stop)
+        swap_merge_nodes!(state, merge_index)
+        return swap_change
+    else
+        return 0.0
+    end
+end
+
+## Try the moves of a merge of a tree with few leaves (see `FEW_LEAVES_MOVES`). Keep the best one if it lowers the
+## cost, and return its change in cost (or zero). A flipped sub-tree flipped again is back to its current order.
+function move_few_leaves_merge!(state::BandedAntiRobinsonState, merge_index::Integer)::Float64
+    start = state.start_per_merge[merge_index]
+    stop = start + state.size_per_merge[merge_index] - 1
+    first_node = state.first_node_per_merge[merge_index]
+    second_node = state.second_node_per_merge[merge_index]
+    split = start + node_size(first_node, state.size_per_merge)
+    is_forced = state.is_forced_per_merge[merge_index]
+
+    first_positions = collect(start:(split - 1))
+    second_positions = collect(split:stop)
+    flipped_first_positions = flipped_node_positions(state, first_node, start)
+    flipped_second_positions = flipped_node_positions(state, second_node, split)
+
+    best_change = Inf
+    best_move = FEW_LEAVES_MOVES[1]
+    best_positions = first_positions
+    for move in FEW_LEAVES_MOVES
+        is_first_flip, is_second_flip, is_merge_flip = move
+        if (is_first_flip && first_node < 0) || (is_second_flip && second_node < 0)
+            continue
+        end
+        if is_merge_flip
+            first_part = is_first_flip ? first_positions : flipped_first_positions
+            second_part = is_second_flip ? second_positions : flipped_second_positions
+            if is_forced
+                positions = vcat(first_part, second_part)
+            else
+                positions = vcat(second_part, first_part)
+            end
+        else
+            first_part = is_first_flip ? flipped_first_positions : first_positions
+            second_part = is_second_flip ? flipped_second_positions : second_positions
+            positions = vcat(first_part, second_part)
+        end
+        change = moved_change(state, start, stop, positions)
+        if change < best_change
+            best_change = change
+            best_move = move
+            best_positions = positions
+        end
+    end
+
+    if best_change < 0
+        is_first_flip, is_second_flip, is_merge_flip = best_move
+        move_positions!(state, start, best_positions)
+        if is_first_flip
+            toggle_pending_flip!(state, first_node)
+        end
+        if is_second_flip
+            toggle_pending_flip!(state, second_node)
+        end
+        if is_merge_flip
+            flip_merge!(state, merge_index)
+        end
+        return best_change
+    else
+        return 0.0
+    end
+end
+
+function flip_merge!(state::BandedAntiRobinsonState, merge_index::Integer)::Nothing
+    state.is_pending_flip_per_merge[merge_index] = true
+    resolve_pending_flip!(state, merge_index)
+    return nothing
+end
+
+## The current positions of the leaves of a node starting at `start`, in the order a flip of the node puts them. A flip
+## reverses the order of the sub-trees of each free merge in it, and keeps the order of each forced merge. The pending
+## flips inside the node are applied on the way down.
+function flipped_node_positions(state::BandedAntiRobinsonState, node::Integer, start::Integer)::Vector{Int}
+    if node < 0
+        return [start]
+    end
+
+    for position in start:(start + state.size_per_merge[node] - 1)
+        state.position_per_leaf[state.order[position]] = position
+    end
+
+    positions = Int[]
+    nodes_stack = [(node, false)]
+    while !isempty(nodes_stack)
+        stacked_node, is_inherited_flip = pop!(nodes_stack)
+        if stacked_node < 0
+            push!(positions, state.position_per_leaf[-stacked_node])
+        else
+            is_pending_flip = is_inherited_flip != state.is_pending_flip_per_merge[stacked_node]
+            first_node = state.first_node_per_merge[stacked_node]
+            second_node = state.second_node_per_merge[stacked_node]
+            if !state.is_forced_per_merge[stacked_node] && !is_pending_flip
+                first_node, second_node = second_node, first_node
+            end
+            push!(nodes_stack, (second_node, is_pending_flip), (first_node, is_pending_flip))
+        end
+    end
+    return positions
+end
+
+## The change in cost from mirroring the positions `start` to `stop`. Pairs inside keep their offsets, so only pairs
+## which cross the edges of the range change.
+function mirror_change(state::BandedAntiRobinsonState, start::Integer, stop::Integer)::Float64
+    ordered_distances = state.ordered_distances
+    band = state.band
+    change = 0.0
+    @inbounds for other in max(1, start - band):(start - 1)
+        other_change = 0.0
+        @simd for position in start:min(stop, other + band)
+            other_change +=
+                (band + 1 - (position - other)) * (
+                    Float64(ordered_distances[start + stop - position, other]) -
+                    Float64(ordered_distances[position, other])
+                )
+        end
+        change += other_change
+    end
+    @inbounds for other in (stop + 1):min(size(ordered_distances, 1), stop + band)
+        other_change = 0.0
+        @simd for position in max(start, other - band):stop
+            other_change +=
+                (band + 1 - (other - position)) * (
+                    Float64(ordered_distances[start + stop - position, other]) -
+                    Float64(ordered_distances[position, other])
+                )
+        end
+        change += other_change
+    end
+    return change
+end
+
+## The change in cost from swapping the positions `start` to `split - 1` with the positions `split` to `stop`. Pairs
+## inside each part keep their offsets, so only pairs between the parts, and pairs which cross the edges of the range,
+## change.
+function swapped_change(state::BandedAntiRobinsonState, start::Integer, split::Integer, stop::Integer)::Float64
+    ordered_distances = state.ordered_distances
+    band = state.band
+    first_length = split - start
+    second_length = stop - split + 1
+    total_length = stop - start + 1
+    change = 0.0
+
+    ## The pairs between the parts which are within the band before the swap, and then the ones within it after it.
+    @inbounds for second_position in split:min(stop, split - 1 + band)
+        change -= weighted_sum(state, max(start, second_position - band):(split - 1), second_position, 0)
+    end
+    @inbounds for second_position in max(split, start + total_length - band):stop
+        change += weighted_sum(
+            state,
+            start:min(split - 1, second_position - total_length + band),
+            second_position,
+            total_length,
+        )
+    end
+
+    @inbounds for other in max(1, start - band):(start - 1)
+        change -= weighted_sum(state, start:min(split - 1, other + band), other, 0)
+        change += weighted_sum(state, start:min(split - 1, other + band - second_length), other, second_length)
+        change -= weighted_sum(state, split:min(stop, other + band), other, 0)
+        change += weighted_sum(state, split:min(stop, other + band + first_length), other, -first_length)
+    end
+    @inbounds for other in (stop + 1):min(size(ordered_distances, 1), stop + band)
+        change -= weighted_sum(state, max(start, other - band):(split - 1), other, 0)
+        change += weighted_sum(state, max(start, other - band - second_length):(split - 1), other, second_length)
+        change -= weighted_sum(state, max(split, other - band):stop, other, 0)
+        change += weighted_sum(state, max(split, other - band + first_length):stop, other, -first_length)
+    end
+    return change
+end
+
+## The weighted sum of the distances of the leaves at `positions` from the leaf at `other`, if the leaves were moved by
+## `shift`. All the moved leaves must be within the band of `other`.
+@inline function weighted_sum(
+    state::BandedAntiRobinsonState,
+    positions::UnitRange{<:Integer},
+    other::Integer,
+    shift::Integer,
+)::Float64
+    ordered_distances = state.ordered_distances
+    band = state.band
+    total = 0.0
+    @inbounds @simd for position in positions
+        total += (band + 1 - abs(position + shift - other)) * Float64(ordered_distances[position, other])
+    end
+    return total
+end
+
+## The change in cost from moving the leaves at `start` to `stop`, so that each new position holds the leaf at the
+## matching entry of `source_positions`. It compares the old and new distances of each pair of positions within the
+## band, of which at least one is in the range.
+function moved_change(
+    state::BandedAntiRobinsonState,
+    start::Integer,
+    stop::Integer,
+    source_positions::AbstractVector{<:Integer},
+)::Float64
+    ordered_distances = state.ordered_distances
+    band = state.band
+    change = 0.0
+    @inbounds for new_position in start:stop
+        new_source = source_positions[new_position - start + 1]
+        for other_position in (new_position + 1):min(stop, new_position + band)
+            change +=
+                (band + 1 - (other_position - new_position)) * (
+                    Float64(ordered_distances[new_source, source_positions[other_position - start + 1]]) -
+                    Float64(ordered_distances[new_position, other_position])
+                )
+        end
+    end
+    @inbounds for other in max(1, start - band):(start - 1), new_position in start:min(stop, other + band)
+        change +=
+            (band + 1 - (new_position - other)) * (
+                Float64(ordered_distances[source_positions[new_position - start + 1], other]) -
+                Float64(ordered_distances[new_position, other])
+            )
+    end
+    @inbounds for other in (stop + 1):min(size(ordered_distances, 1), stop + band),
+        new_position in max(start, other - band):stop
+
+        change +=
+            (band + 1 - (other - new_position)) * (
+                Float64(ordered_distances[source_positions[new_position - start + 1], other]) -
+                Float64(ordered_distances[new_position, other])
+            )
+    end
+    return change
+end
+
+## Reverse the leaves at the positions `start` to `stop`, with the rows and columns of their distances.
+function reverse_positions!(state::BandedAntiRobinsonState, start::Integer, stop::Integer)::Nothing
+    ordered_distances = state.ordered_distances
+    n_leaves = size(ordered_distances, 1)
+    reverse!(view(state.order, start:stop))
+    @inbounds for column in 1:n_leaves
+        reverse!(view(ordered_distances, start:stop, column))
+    end
+    @inbounds for offset in 0:(div(stop - start + 1, 2) - 1)
+        first_column = start + offset
+        second_column = stop - offset
+        @simd for row in 1:n_leaves
+            ordered_distances[row, first_column], ordered_distances[row, second_column] =
+                ordered_distances[row, second_column], ordered_distances[row, first_column]
+        end
+    end
+    return nothing
+end
+
+## Move the leaves at `start` and on, so that each new position holds the leaf at the matching entry of
+## `source_positions`, with the rows and columns of their distances.
+function move_positions!(
+    state::BandedAntiRobinsonState,
+    start::Integer,
+    source_positions::AbstractVector{<:Integer},
+)::Nothing
+    ordered_distances = state.ordered_distances
+    range = start:(start + length(source_positions) - 1)
+    state.order[range] .= state.order[source_positions]
+    row_buffer = Vector{Float32}(undef, length(source_positions))
+    @inbounds for column in 1:size(ordered_distances, 1)
+        for (index, source_position) in enumerate(source_positions)
+            row_buffer[index] = ordered_distances[source_position, column]
+        end
+        ordered_distances[range, column] .= row_buffer
+    end
+    ordered_distances[:, range] .= ordered_distances[:, source_positions]
+    return nothing
 end
 
 function hclust_ordered(
@@ -466,7 +981,7 @@ function complete_clustering(
             elseif NNk == last_tree
                 ## the last_tree was moved to NNhi slot by merge_trees!()
                 # update the NN references to it
-                NN[k] = NNhi  # UNTESTED
+                NN[k] = NNhi
             end
         end
         isempty(NN) && push!(NN, 1) # restart NN chain
@@ -803,7 +1318,7 @@ end
 """
     ehclust(d::AbstractMatrix; [linkage], [uplo], [branchorder], [order], [groups], [subgroups]) -> Hclust
 
-Enhanced [hclust]*https://github.com/JuliaStats/Clustering.jl/blob/master/src/hclust.jl).
+Enhanced [hclust](https://github.com/JuliaStats/Clustering.jl/blob/master/src/hclust.jl).
 This is similar to `hclust` with the following extensions:
 
   - If `branchorder` is a vector of `Real` numbers, one per leaf, then we reorder the branches so that each leaf
@@ -821,6 +1336,13 @@ This is similar to `hclust` with the following extensions:
     numbers. A merge whose two sub-trees the numbers order (e.g. two numbered subgroups) keeps them in that order. A
     merge whose sub-trees no numbers order (e.g. two named groups) may also swap them. Flipping a sub-tree reverses the
     order at each merge in it, except where the numbers order the merged sub-trees.
+  - If `branchorder` is `:banded_anti_robinson`, then we start with the `:optimal` order and improve it by the banded
+    anti-Robinson method of Earle and Hurley ("Advances in dendrogram seriation for application to visualization",
+    Journal of Computational and Graphical Statistics, 2015,
+    [doi:10.1080/10618600.2013.874295](https://doi.org/10.1080/10618600.2013.874295)), as R's `DendSer` package does.
+    This flips and swaps sub-trees to lower a weighted sum of the distances between leaves up to a fifth of the leaves
+    apart. The closer two leaves are placed, the more weight their distance gets. Numbered `groups` or `subgroups` keep
+    the order of their numbers, as for `:optimal`. This is slower than `:optimal`.
   - If `groups` is a vector of strings, then we first cluster all the entries for each group together, then combine the
     results. This is mutually exclusive with specifying an `order`.
   - If `groups` is a vector of integers, they need not be consecutive. We again cluster each group separately, and then
@@ -982,6 +1504,7 @@ function ehclust(
         assertdistancematrix(d)
         sd = d
     end
+    given_distances = sd
 
     if order !== nothing
         @assert length(order) == size(d, 1)
@@ -1022,7 +1545,7 @@ function ehclust(
         elseif groups !== nothing
             hmer = grouped_clustering_of(sd, groups, subgroups, UnclampedAverageDistance(sd))
         else
-            hmer = hclust_basic(sd, UnclampedAverageDistance(sd))  # UNTESTED
+            hmer = hclust_basic(sd, UnclampedAverageDistance(sd))
         end
 
     elseif linkage == :ward_presquared
@@ -1035,15 +1558,11 @@ function ehclust(
         end
 
     elseif linkage == :ward
-        if sd === d
-            sd = abs2.(sd)
-        else
-            sd .= abs2.(sd)  # UNTESTED
-        end
+        sd = abs2.(sd)
         if order !== nothing
             hmer = hclust_ordered(sd, order, UnclampedWardDistance(sd))  # UNTESTED
         elseif groups !== nothing
-            hmer = grouped_clustering_of(sd, groups, subgroups, UnclampedWardDistance(sd))  # UNTESTED
+            hmer = grouped_clustering_of(sd, groups, subgroups, UnclampedWardDistance(sd))
         else
             hmer = hclust_basic(sd, UnclampedWardDistance(sd))
         end
@@ -1057,7 +1576,7 @@ function ehclust(
         branchorder = :r
     end
 
-    is_gruvaeus_wainer = branchorder == :barjoseph || branchorder == :optimal
+    is_gruvaeus_wainer = branchorder == :barjoseph || branchorder == :optimal || branchorder == :banded_anti_robinson
     if is_gruvaeus_wainer || branchorder == :r
         orderbranches_r!(hmer)
     elseif branchorder isa AbstractVector{<:Real}
@@ -1083,9 +1602,14 @@ function ehclust(
         orderbranches_bypositions!(hmer, invperm(level_order))
     end
 
-    ## The Gruvaeus and Wainer method keeps the order of the numbered levels, so it comes after restoring it.
+    ## The Gruvaeus and Wainer method keeps the order of the numbered levels, so it comes after restoring it. The banded
+    ## anti-Robinson cost adds distances, so it uses them as given, and not squared for Ward linkage.
     if is_gruvaeus_wainer
-        orderbranches_gruvaeus_wainer!(hmer, sd, numbered_levels(groups, subgroups))
+        levels = numbered_levels(groups, subgroups)
+        orderbranches_gruvaeus_wainer!(hmer, sd, levels)
+        if branchorder == :banded_anti_robinson
+            orderbranches_banded_anti_robinson!(hmer, given_distances, levels)
+        end
     end
 
     return Hclust(hmer, linkage)

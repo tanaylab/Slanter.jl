@@ -191,7 +191,9 @@
 </code>
 </a> provides the 
 <code>:optimal
-</code> method to reorder the branches. Still, the method here may be &quot;more suitable&quot; in specific circumstances (when the data depicts a clear gradient).
+</code> and 
+<code>:banded_anti_robinson
+</code> methods to reorder the branches. Still, the method here may be &quot;more suitable&quot; in specific circumstances (when the data depicts a clear gradient).
 </p>
 <p>
 <strong>Parameters
@@ -399,7 +401,9 @@
 <code class="language-julia hljs">ehclust(d::AbstractMatrix; [linkage], [uplo], [branchorder], [order], [groups], [subgroups]) -&gt; Hclust
 </code>
 </pre>
-<p>Enhanced [hclust]*https://github.com/JuliaStats/Clustering.jl/blob/master/src/hclust.jl). This is similar to 
+<p>Enhanced 
+<a href="https://github.com/JuliaStats/Clustering.jl/blob/master/src/hclust.jl">hclust
+</a>. This is similar to 
 <code>hclust
 </code> with the following extensions:
 </p>
@@ -433,6 +437,26 @@
 </code> or 
 <code>subgroups
 </code> keep the order of their numbers. A merge whose two sub-trees the numbers order (e.g. two numbered subgroups) keeps them in that order. A merge whose sub-trees no numbers order (e.g. two named groups) may also swap them. Flipping a sub-tree reverses the order at each merge in it, except where the numbers order the merged sub-trees.
+</li>
+<li>If 
+<code>branchorder
+</code> is 
+<code>:banded_anti_robinson
+</code>, then we start with the 
+<code>:optimal
+</code> order and improve it by the banded anti-Robinson method of Earle and Hurley (&quot;Advances in dendrogram seriation for application to visualization&quot;, Journal of Computational and Graphical Statistics, 2015, 
+<a href="https://doi.org/10.1080/10618600.2013.874295">doi:10.1080/10618600.2013.874295
+</a>), as R&#39;s 
+<code>DendSer
+</code> package does. This flips and swaps sub-trees to lower a weighted sum of the distances between leaves up to a fifth of the leaves apart. The closer two leaves are placed, the more weight their distance gets. Numbered 
+<code>groups
+</code> or 
+<code>subgroups
+</code> keep the order of their numbers, as for 
+<code>:optimal
+</code>. This is slower than 
+<code>:optimal
+</code>.
 </li>
 <li>If 
 <code>groups
