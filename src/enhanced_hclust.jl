@@ -1329,20 +1329,20 @@ This is similar to `hclust` with the following extensions:
     result; that is, we constrain the tree so that each node covers a continuous range of leaves (by this order). If you
     specify an explicit `branchorder`, this will rotate some nodes so the result will no longer be in the specified
     order, but the tree is still constrained as above.
-  - If `branchorder` is `:optimal` (or `:barjoseph`), then we reorder the branches by the Gruvaeus and Wainer method
+  - If `branchorder` is `:gruvaeus_wainer`, then we reorder the branches by the Gruvaeus and Wainer method
     (as R's `gclus::reorder.hclust` does). Each merge places its two sub-trees so that their nearest end leaves are next
     to each other. This is a greedy heuristic, not the optimal leaf ordering of Bar-Joseph et al. The branches start in
     the order of `:r`, so the result depends only on the tree. Numbered `groups` or `subgroups` keep the order of their
     numbers. A merge whose two sub-trees the numbers order (e.g. two numbered subgroups) keeps them in that order. A
     merge whose sub-trees no numbers order (e.g. two named groups) may also swap them. Flipping a sub-tree reverses the
     order at each merge in it, except where the numbers order the merged sub-trees.
-  - If `branchorder` is `:banded_anti_robinson`, then we start with the `:optimal` order and improve it by the banded
-    anti-Robinson method of Earle and Hurley ("Advances in dendrogram seriation for application to visualization",
-    Journal of Computational and Graphical Statistics, 2015,
+  - If `branchorder` is `:banded_anti_robinson`, then we start with the `:gruvaeus_wainer` order and improve it by the
+    banded anti-Robinson method of Earle and Hurley ("Advances in dendrogram seriation for application to
+    visualization", Journal of Computational and Graphical Statistics, 2015,
     [doi:10.1080/10618600.2013.874295](https://doi.org/10.1080/10618600.2013.874295)), as R's `DendSer` package does.
     This flips and swaps sub-trees to lower a weighted sum of the distances between leaves up to a fifth of the leaves
     apart. The closer two leaves are placed, the more weight their distance gets. Numbered `groups` or `subgroups` keep
-    the order of their numbers, as for `:optimal`. This is slower than `:optimal`.
+    the order of their numbers, as for `:gruvaeus_wainer`. This is slower than `:gruvaeus_wainer`.
   - If `groups` is a vector of strings, then we first cluster all the entries for each group together, then combine the
     results. This is mutually exclusive with specifying an `order`.
   - If `groups` is a vector of integers, they need not be consecutive. We again cluster each group separately, and then
@@ -1576,7 +1576,7 @@ function ehclust(
         branchorder = :r
     end
 
-    is_gruvaeus_wainer = branchorder == :barjoseph || branchorder == :optimal || branchorder == :banded_anti_robinson
+    is_gruvaeus_wainer = branchorder == :gruvaeus_wainer || branchorder == :banded_anti_robinson
     if is_gruvaeus_wainer || branchorder == :r
         orderbranches_r!(hmer)
     elseif branchorder isa AbstractVector{<:Real}

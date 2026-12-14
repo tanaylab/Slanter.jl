@@ -263,14 +263,14 @@ end
     # 3 than leaf 2 is, so placing 3 keeps (1, 2) as is, giving (3, 1, 2). Placing 4 then compares its distances to the
     # ends of that sub-tree, 3 and 2, and keeps it as is.
     points = [0 1 -1.5 -0.5; 0 0 0 5]
-    clusters = ehclust(pairwise(Euclidean(), points; dims = 2); linkage = :ward, branchorder = :optimal)
+    clusters = ehclust(pairwise(Euclidean(), points; dims = 2); linkage = :ward, branchorder = :gruvaeus_wainer)
     @test clusters.order == [4, 3, 1, 2]
     @test clusters.order == walked_leaves(clusters)
 
     # The tree is ((1, 2), (3, 4)). The nearest ends of its sub-trees are 2 and the leaf of (3, 4) at 10. Each of these
     # cases flips (3, 4) if the clustering placed its other leaf first.
     for (points, order) in (([0 1 11 10], [1, 2, 4, 3]), ([0 1 10 11], [1, 2, 3, 4]))
-        clusters = ehclust(pairwise(Euclidean(), points; dims = 2); branchorder = :optimal)
+        clusters = ehclust(pairwise(Euclidean(), points; dims = 2); branchorder = :gruvaeus_wainer)
         @test clusters.order == order
         @test clusters.order == walked_leaves(clusters)
     end
@@ -278,12 +278,12 @@ end
     # The tree is ((1, 2), (3, 4)), and (3, 4) is the lower merge, so it starts on the left, as `:r` places it. The
     # nearest ends of the sub-trees are 3 and 2, so the order is reversed. The clustering merges (1, 2) first, so
     # starting from its own order would give (1, 2, 3, 4) instead.
-    clusters = ehclust(pairwise(Euclidean(), [0 2 10 11]; dims = 2); branchorder = :optimal)
+    clusters = ehclust(pairwise(Euclidean(), [0 2 10 11]; dims = 2); branchorder = :gruvaeus_wainer)
     @test clusters.order == [4, 3, 2, 1]
     @test clusters.order == walked_leaves(clusters)
 
     # A single leaf has no merges to order.
-    @test ehclust(zeros(1, 1); branchorder = :optimal).order == [1]
+    @test ehclust(zeros(1, 1); branchorder = :gruvaeus_wainer).order == [1]
 end
 
 @testset "gruvaeus_wainer_numbered_levels" begin
@@ -294,7 +294,7 @@ end
     groups = ["A", "A", "A", "B", "B", "B"]
     subgroups = [1, 2, 3, 1, 2, 3]
     for (points, order) in (([2 1 0 12 11 10], [4, 5, 6, 1, 2, 3]), ([0 1 2 10 11 12], [1, 2, 3, 4, 5, 6]))
-        clusters = ehclust(pairwise(Euclidean(), points; dims = 2); branchorder = :optimal, groups, subgroups)
+        clusters = ehclust(pairwise(Euclidean(), points; dims = 2); branchorder = :gruvaeus_wainer, groups, subgroups)
         @test clusters.order == order
         @test clusters.order == walked_leaves(clusters)
     end
@@ -309,7 +309,7 @@ end
     end
     clusters = ehclust(
         distances;
-        branchorder = :optimal,
+        branchorder = :gruvaeus_wainer,
         groups = ["X", "X", "Y", "Y", "Z", "Z"],
         subgroups = [1, 2, 1, 2, 1, 2],
     )
@@ -318,14 +318,15 @@ end
 
     # Two numbered groups of two leaves each. Their order is fixed, but each group may be flipped, so the nearest end
     # leaves (at 0 and -1) are next to each other.
-    clusters = ehclust(pairwise(Euclidean(), [0 10 -1 20]; dims = 2); branchorder = :optimal, groups = [1, 1, 2, 2])
+    clusters =
+        ehclust(pairwise(Euclidean(), [0 10 -1 20]; dims = 2); branchorder = :gruvaeus_wainer, groups = [1, 1, 2, 2])
     @test clusters.order == [2, 1, 3, 4]
     @test clusters.order == walked_leaves(clusters)
 
     # Named groups fix no order, so each group may be flipped, and the nearest end leaves (at 0 and -1) are next to each
     # other.
     distances = pairwise(Euclidean(), [0 10 -1 20]; dims = 2)
-    clusters = ehclust(distances; branchorder = :optimal, groups = ["A", "A", "B", "B"])
+    clusters = ehclust(distances; branchorder = :gruvaeus_wainer, groups = ["A", "A", "B", "B"])
     @test clusters.order == [2, 1, 3, 4]
     @test clusters.order == walked_leaves(clusters)
 end
@@ -349,8 +350,8 @@ function banded_anti_robinson_cost(distances::AbstractMatrix, order::AbstractVec
 end
 
 @testset "banded_anti_robinson" begin
-    # The order R's `DendSer(tree, distances, cost = costBAR, GW = FALSE)` gives, where the tree is the `:optimal` one.
-    # With fewer than 300 leaves, each merge tries 7 moves.
+    # The order R's `DendSer(tree, distances, cost = costBAR, GW = FALSE)` gives, where the tree is the
+    # `:gruvaeus_wainer` one. With fewer than 300 leaves, each merge tries 7 moves.
     distances = pairwise(Euclidean(), fixed_points(60); dims = 2)
     clusters = ehclust(distances; linkage = :average, branchorder = :banded_anti_robinson)
     @test clusters.order == [
@@ -387,24 +388,25 @@ end
     ])
     @test clusters.order == walked_leaves(clusters)
 
-    # Both orders of two leaves have the same cost, so the `:optimal` order stays. A single leaf has no merges to order.
+    # Both orders of two leaves have the same cost, so the `:gruvaeus_wainer` order stays. A single leaf has no merges
+    # to order.
     distances = pairwise(Euclidean(), [0 1]; dims = 2)
     @test ehclust(distances; branchorder = :banded_anti_robinson).order ==
-          ehclust(distances; branchorder = :optimal).order
+          ehclust(distances; branchorder = :gruvaeus_wainer).order
     @test ehclust(zeros(1, 1); branchorder = :banded_anti_robinson).order == [1]
 end
 
 @testset "banded_anti_robinson_numbered_levels" begin
     # Named groups with numbered subgroups, and numbered groups. Each has a case with fewer than 300 leaves (7 moves per
     # merge) and one with 300 leaves (2 moves per merge). The numbers keep their order, and the cost is lower than for
-    # `:optimal`.
+    # `:gruvaeus_wainer`.
     for n_points in (60, 300)
         distances = pairwise(Euclidean(), fixed_points(n_points); dims = 2)
         group_per_point = [mod(index, 4) + 1 for index in 1:n_points]
         subgroup_per_point = [mod(div(index, 7), 3) + 1 for index in 1:n_points]
         named_groups = ["G$(group)" for group in group_per_point]
         for (groups, subgroups) in ((named_groups, subgroup_per_point), (group_per_point, nothing))
-            optimal = ehclust(distances; linkage = :ward, branchorder = :optimal, groups, subgroups)
+            gruvaeus_wainer = ehclust(distances; linkage = :ward, branchorder = :gruvaeus_wainer, groups, subgroups)
             clusters = ehclust(distances; linkage = :ward, branchorder = :banded_anti_robinson, groups, subgroups)
             if subgroups === nothing
                 @test issorted(groups[clusters.order])
@@ -415,7 +417,7 @@ end
             end
             @test clusters.order == walked_leaves(clusters)
             @test banded_anti_robinson_cost(distances, clusters.order) <
-                  banded_anti_robinson_cost(distances, optimal.order)
+                  banded_anti_robinson_cost(distances, gruvaeus_wainer.order)
         end
     end
 end

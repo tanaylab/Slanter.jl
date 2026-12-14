@@ -39,8 +39,8 @@ results than clustering. This is because clustering does not care about the orde
 clustering is as happy with `((2, 1), (4, 3))` as it is with the more sensible `((1, 2), (3, 4))`. As a result,
 visualizations of similarities using naive clustering can be misleading.
 
-This situation is worse in Python or R than it is in Julia, where [`ehclust`](@ref) provides the `:optimal` and
-`:banded_anti_robinson` methods to reorder the branches. Still, the method here may be "more suitable" in specific
+This situation is worse in Python or R than it is in Julia, where [`ehclust`](@ref) provides the `:gruvaeus_wainer`
+and `:banded_anti_robinson` methods to reorder the branches. Still, the method here may be "more suitable" in specific
 circumstances (when the data depicts a clear gradient).
 
 # Parameters
