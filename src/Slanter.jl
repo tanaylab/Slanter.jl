@@ -314,7 +314,8 @@ function reorder_hclust(clusters::Hclust{T}, order::AbstractVector{<:Integer})::
 
     merges = copy(clusters.merges)
     merges_count = size(merges, 1)
-    merges_data = Vector{Dict}(undef, merges_count)
+    indices_per_merge = Vector{Vector{Int}}(undef, merges_count)
+    center_per_merge = Vector{Float64}(undef, merges_count)
 
     for merge_index in 1:merges_count
         a_index = merges[merge_index, 1]
@@ -322,20 +323,18 @@ function reorder_hclust(clusters::Hclust{T}, order::AbstractVector{<:Integer})::
 
         if a_index < 0
             a_indices = [-a_index]
-            a_center = new_of_old[-a_index]
+            a_center = Float64(new_of_old[-a_index])
         else
-            a_data = merges_data[a_index]
-            a_indices = a_data[:indices]
-            a_center = a_data[:center]
+            a_indices = indices_per_merge[a_index]
+            a_center = center_per_merge[a_index]
         end
 
         if b_index < 0
             b_indices = [-b_index]
-            b_center = new_of_old[-b_index]
+            b_center = Float64(new_of_old[-b_index])
         else
-            b_data = merges_data[b_index]
-            b_indices = b_data[:indices]
-            b_center = b_data[:center]
+            b_indices = indices_per_merge[b_index]
+            b_center = center_per_merge[b_index]
         end
 
         a_members = length(a_indices)
@@ -351,14 +350,15 @@ function reorder_hclust(clusters::Hclust{T}, order::AbstractVector{<:Integer})::
             merged_indices = vcat(b_indices, a_indices)
         end
 
-        merges_data[merge_index] = Dict(:indices => merged_indices, :center => merged_center)
+        indices_per_merge[merge_index] = merged_indices
+        center_per_merge[merge_index] = merged_center
     end
 
     # The leaves of the reordered tree, from its root. A tree of a single leaf has no merges.
     if merges_count == 0
         new_order = copy(clusters.order)
     else
-        new_order = merges_data[merges_count][:indices]
+        new_order = indices_per_merge[merges_count]
     end
 
     return Hclust(merges, copy(clusters.heights), new_order, clusters.linkage)
