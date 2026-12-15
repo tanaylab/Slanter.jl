@@ -4,7 +4,7 @@ Reorder matrices rows and columns to move high values close to the diagonal.
 !!! note
 
     Instead of providing the limited `oclust` (like the R version), this includes [`ehclust`](@ref), an extended version
-    of [hclust]*https://github.com/JuliaStats/Clustering.jl/blob/master/src/hclust.jl).
+    of [hclust](https://github.com/JuliaStats/Clustering.jl/blob/master/src/hclust.jl).
 """
 module Slanter
 

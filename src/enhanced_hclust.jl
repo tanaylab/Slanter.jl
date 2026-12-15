@@ -1,5 +1,5 @@
 """
-Enhancements of [hclust]*https://github.com/JuliaStats/Clustering.jl/blob/master/src/hclust.jl)
+Enhancements of [hclust](https://github.com/JuliaStats/Clustering.jl/blob/master/src/hclust.jl).
 """
 module EnhancedHclust
 
