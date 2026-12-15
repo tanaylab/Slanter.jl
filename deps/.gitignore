@@ -1,0 +1,3 @@
+Manifest.toml
+.mypy_cache/
+__pycache__/
