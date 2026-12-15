@@ -72,6 +72,19 @@ precompile:
 deps/.did.lint deps/.did.floss deps/.did.jet deps/.did.aqua deps/.did.test deps/.did.code_lines \
     deps/.did.docs: | precompile
 
+# The state of what the package is checked against: the workspace's manifest and the upstream lab packages. The rule
+# runs every time, but rewrites the file only when the state changed. So the stages which depend on it run again after a
+# change upstream, even when none of the package's own files changed.
+deps/.did.upstream: FORCE | precompile
+	@julia --project=. --startup-file=no deps/upstream.jl > deps/.did.upstream.new
+	@if cmp -s deps/.did.upstream.new deps/.did.upstream; then rm deps/.did.upstream.new; \
+	else mv deps/.did.upstream.new deps/.did.upstream; fi
+
+FORCE:
+
+deps/.did.lint deps/.did.floss deps/.did.jet deps/.did.aqua deps/.did.test deps/.did.code_lines \
+    deps/.did.docs: deps/.did.upstream
+
 # In a full build (`ci`, which is also the default goal), the stages are ordered so they can run in parallel (`make
 # -j`). The formatter rewrites the sources, so it runs first. The check that everything is staged runs after everything
 # which writes files, and the check of the tools runs last. A stage run by itself is not affected.
