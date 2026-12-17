@@ -1,3 +1,8 @@
 # The package-specific documentation settings, read by `deps/document.jl`.
 
 pages = ["index.md"]
+
+# GitHub throttles automated requests for its file pages, so the link check fails for them.
+linkcheck_ignore = [
+    "https://github.com/JuliaStats/Clustering.jl/blob/master/src/hclust.jl",
+]
