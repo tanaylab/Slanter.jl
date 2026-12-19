@@ -141,6 +141,49 @@ function collect_plain_turbo_loops!(loops::Vector{Tuple{Int, String}}, node::Syn
     return nothing
 end
 
+# The `@nospecialize` of unnamed arguments in a file (`@nospecialize(::T)` or `@nospecialize(_::T)`), as `(line_number,
+# problem)`. Julia ignores them, so the argument is still specialized (`JULIA_RULES.md` item 20).
+function unnamed_nospecialize_arguments(path::AbstractString)::Vector{Tuple{Int, String}}
+    unnamed = Tuple{Int, String}[]
+    collect_unnamed_nospecialize_arguments!(unnamed, parseall(SyntaxNode, read(path, String); filename = path))
+    return unnamed
+end
+
+function collect_unnamed_nospecialize_arguments!(unnamed::Vector{Tuple{Int, String}}, node::SyntaxNode)::Nothing
+    node_children = children(node)
+    if node_children === nothing
+        return nothing
+    end
+    if kind(node) == K"macrocall"
+        name = node_children[1]
+        if kind(name) == K"."
+            name = children(name)[end]
+        end
+        if kind(name) == K"MacroName" &&
+           sourcetext(name) == "nospecialize" &&
+           any(is_unnamed_argument, node_children[2:end])
+            text = first(strip(replace(sourcetext(node), r"\s+" => " ")), 80)
+            push!(unnamed, (source_line(node), "@nospecialize of an unnamed argument does nothing: $(text)"))
+        end
+    end
+    for child in node_children
+        collect_unnamed_nospecialize_arguments!(unnamed, child)
+    end
+    return nothing
+end
+
+# Whether a node is an unnamed argument (`::T` or `_::T`), with or without a default value.
+function is_unnamed_argument(node::SyntaxNode)::Bool
+    if kind(node) == K"=" && children(node) !== nothing
+        node = children(node)[1]
+    end
+    if kind(node) != K"::" || children(node) === nothing
+        return false
+    end
+    argument_children = children(node)
+    return length(argument_children) == 1 || sourcetext(argument_children[1]) == "_"
+end
+
 # The conversions of a file to a sparse array, as `(line_number, problem)`. A conversion is a call of `SparseVector` or
 # `SparseMatrixCSC` with one positional argument, unless it gives both type parameters (`{Tv, Ti}`). TanayLabUtilities'
 # `sparse_vector` and `sparse_matrix_csc` choose the smallest index type and infer their result type, so code converts
@@ -1158,10 +1201,11 @@ end
 
 # The arguments of the methods of the `modules` defined in the `paths` which break the `@nospecialize` rules of
 # `JULIA_RULES.md` item 20, as `(path, line_number, problem)`. An argument whose declared type has a type that
-# `is_unspecialized_type` marks (a member of a `Union` or a type parameter too) is `@nospecialize`. A method with a
-# `@nospecialize` argument is `@nospecializeinfer`. The method which passes the keyword arguments of a call isn't
-# checked, since it never has `@nospecializeinfer`. Neither are the methods of `is_unspecialized_type`, which mark the
-# types. Not seen: an untyped argument, or one declared `Any`.
+# `is_unspecialized_type` marks (a member of a `Union` or a type parameter too) is `@nospecialize`, unless the declared
+# type is concrete, or the method is a plain constructor (see `is_plain_constructor`). A method with a `@nospecialize`
+# argument is `@nospecializeinfer`. The method which passes the keyword arguments of a call isn't checked, since it
+# never has `@nospecializeinfer`. Neither are the methods of `is_unspecialized_type`, which mark the types. Not seen: an
+# untyped argument, or one declared `Any`.
 function specialized_arguments(
     modules::Set{Module},
     paths::Set{String},
@@ -1172,11 +1216,18 @@ function specialized_arguments(
         signature = Base.unwrap_unionall(method.sig)
         if signature isa DataType && !(signature.parameters[1] in (typeof(Core.kwcall), typeof(is_unspecialized_type)))
             argument_names = Base.method_argnames(method)
+            is_checked = !is_plain_constructor(method)
             # Bit `position - 2` of `nospecialize` is the argument at `position`, where the function is at 1.
             for position in 2:length(signature.parameters)
+                parameter = signature.parameters[position]
                 is_specialized = method.nospecialize & (1 << (position - 2)) == 0
-                if is_specialized && has_matching_type(is_unspecialized_type, signature.parameters[position])
-                    problem = "Specialized argument of an unspecialized type: $(argument_names[position])"
+                if is_checked &&
+                   is_specialized &&
+                   !isconcretetype(parameter) &&
+                   has_matching_type(is_unspecialized_type, parameter)
+                    # Julia names an unnamed argument `#unused#`.
+                    name = argument_names[position] == Symbol("#unused#") ? "(unnamed)" : argument_names[position]
+                    problem = "Specialized argument of an unspecialized type: $(name)"
                     push!(found, (path, Int(method.line), problem))
                 end
             end
@@ -1188,6 +1239,23 @@ function specialized_arguments(
         return nothing
     end
     return sort!(collect(found))
+end
+
+# The functions which a plain constructor calls.
+const PLAIN_CONSTRUCTOR_CALLEES = (Core.fieldtype, Core.apply_type, isa, convert)
+
+# Whether a method is a constructor which only converts its arguments to the field types and builds the object with
+# `new`, as a default constructor does. Such a method does no work for which an argument's type matters.
+function is_plain_constructor(method::Method)::Bool
+    if !(Base.unwrap_unionall(method.sig).parameters[1] <: Type)
+        return false
+    end
+    code = Base.uncompressed_ir(method)
+    return all(code.code) do statement
+        expression = unassigned_expression(statement)
+        return !(expression isa Expr && expression.head == :call) ||
+               resolved_callee(code, expression.args[1]) in PLAIN_CONSTRUCTOR_CALLEES
+    end
 end
 
 # The type piracy of the methods of the `modules` defined in the `paths`, as `(path, line_number, problem)`
@@ -1844,6 +1912,30 @@ Base.@nospecializeinfer function passed_on(@nospecialize(values::AbstractVector)
     return handles_count(values)
 end
 
+# A concrete type with a marked parameter has a single type to compile for.
+function concrete_handles_count(handles::Vector{Handle})::Int
+    return length(handles)
+end
+
+# `@nospecialize` of an unnamed argument does nothing. A bare `@nospecialize` in the body applies to every argument.
+function unnamed_handle(@nospecialize(::Handle))::Int  # UNSPECIALIZED (unnamed)
+    return 1
+end
+
+Base.@nospecializeinfer function bare_handle(::Handle)::Int
+    @nospecialize
+    return 1
+end
+
+# The default constructors aren't reported. A constructor which does more than `new` is.
+struct HandleHolder
+    handle::Handle
+end
+
+function HandleHolder(handle::Handle, ::Int)::HandleHolder  # UNSPECIALIZED handle
+    return HandleHolder(handle)
+end
+
 # The package which the piracy cases patch.
 module Shapes
 
@@ -1985,7 +2077,7 @@ function self_test()::Nothing
             FlossFixtures.FakeTanayLabUtilities.is_unspecialized_type,
         )
     ]
-    if found_specialized != expected_specialized || length(expected_specialized) != 6
+    if found_specialized != expected_specialized || length(expected_specialized) != 8
         error("floss self-test failed: specialized arguments: $(found_specialized) expected: $(expected_specialized)")
     end
 
@@ -2065,6 +2157,31 @@ function self_test()::Nothing
     end
     if found_turbo_loops != [2, 3, 4]
         error("floss self-test failed: plain turbo loops: $(found_turbo_loops) expected: [2, 3, 4]")
+    end
+
+    found_unnamed = mktemp() do module_path, io
+        write(
+            io,
+            """
+            module M
+            unnamed(@nospecialize(::Int)) = 1
+            underscore(@nospecialize(_::Int)) = 2
+            qualified(Base.@nospecialize(::Int)) = 3
+            defaulted(@nospecialize(::Int = 1)) = 4
+            named(@nospecialize(value::Int)) = 5
+            underscore_named(@nospecialize(_value::Int)) = 6
+            function bare(::Int)
+                @nospecialize
+                return 7
+            end
+            end
+            """,
+        )
+        close(io)
+        return Int[line_number for (line_number, _) in unnamed_nospecialize_arguments(module_path)]
+    end
+    if found_unnamed != [2, 3, 4, 5]
+        error("floss self-test failed: unnamed @nospecialize arguments: $(found_unnamed) expected: [2, 3, 4, 5]")
     end
 
     found_sparse_conversions = mktemp() do module_path, io
@@ -2245,6 +2362,9 @@ function floss(root_module::Module)::Nothing
                     push!(problems, (line_number, problem))
                 end
                 for (line_number, problem) in plain_turbo_loops(path)
+                    push!(problems, (line_number, problem))
+                end
+                for (line_number, problem) in unnamed_nospecialize_arguments(path)
                     push!(problems, (line_number, problem))
                 end
                 # The element types of comprehensions and the types of sparse arrays matter only for the speed of the
