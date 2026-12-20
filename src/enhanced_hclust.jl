@@ -119,9 +119,9 @@ struct NumberedLevels
 end
 
 ## The numbered levels of the `groups` and `subgroups`, or `nothing` if neither is numbered.
-function numbered_levels(
+Base.@nospecializeinfer function numbered_levels(
     groups::Union{AbstractVector, Nothing},
-    subgroups::Union{AbstractVector, Nothing},
+    @nospecialize(subgroups::Union{AbstractVector, Nothing}),
 )::Union{NumberedLevels, Nothing}
     if groups === nothing
         return nothing
@@ -172,7 +172,10 @@ end
 
 ## Whether each merge of the tree is forced, that is, whether some leaf of one of its sub-trees has a fixed order with
 ## some leaf of the other.
-function forced_per_merge(hmer::HclustMerges, levels::Union{NumberedLevels, Nothing})::Vector{Bool}
+Base.@nospecializeinfer function forced_per_merge(
+    hmer::HclustMerges,
+    @nospecialize(levels::Union{NumberedLevels, Nothing}),
+)::Vector{Bool}
     n_merges = nnodes(hmer) - 1
     is_forced_per_merge = zeros(Bool, n_merges)
     if levels !== nothing
@@ -210,10 +213,10 @@ const GRUVAEUS_WAINER_ARRANGEMENTS = (
 ## merge, so it is the mirror image of the sub-tree as far as the numbers allow. Each merge tracks its end leaves both
 ## as placed and as flipped. Without numbered levels every merge is free, a flip is the mirror image, and a swap is
 ## never nearer than the flips.
-function orderbranches_gruvaeus_wainer!(
+Base.@nospecializeinfer function orderbranches_gruvaeus_wainer!(
     hmer::HclustMerges,
     d::AbstractMatrix,
-    levels::Union{NumberedLevels, Nothing},
+    @nospecialize(levels::Union{NumberedLevels, Nothing}),
 )::Nothing
     n_merges = nnodes(hmer) - 1
     if n_merges == 0
@@ -377,17 +380,18 @@ end
 ## first, as `orderbranches_bypositions!` does. Numbered `levels` (see `NumberedLevels`) keep the order of their
 ## numbers, which the tree must already be in. A forced merge is never swapped, and a flip keeps the
 ## order of each forced merge in it, as in `orderbranches_gruvaeus_wainer!`.
-function orderbranches_banded_anti_robinson!(
+Base.@nospecializeinfer function orderbranches_banded_anti_robinson!(
     hmer::HclustMerges,
-    d::AbstractMatrix,
-    levels::Union{NumberedLevels, Nothing},
+    @nospecialize(d::AbstractMatrix),
+    @nospecialize(levels::Union{NumberedLevels, Nothing}),
 )::Nothing
     n_leaves = nnodes(hmer)
     if n_leaves < 2
         return nothing
     end
 
-    state = banded_anti_robinson_state(hmer, d, levels)
+    # `banded_anti_robinson_state` reads each distance, so it specializes on the distances.
+    state = banded_anti_robinson_state(hmer, d, levels)  # NOFLOSS
     is_few_leaves = n_leaves < BANDED_ANTI_ROBINSON_MANY_LEAVES
     cost = ordered_cost(state)
     for _ in 1:BANDED_ANTI_ROBINSON_MAX_PASSES
@@ -403,10 +407,10 @@ function orderbranches_banded_anti_robinson!(
     return nothing
 end
 
-function banded_anti_robinson_state(
+Base.@nospecializeinfer function banded_anti_robinson_state(
     hmer::HclustMerges,
     d::AbstractMatrix,
-    levels::Union{NumberedLevels, Nothing},
+    @nospecialize(levels::Union{NumberedLevels, Nothing}),
 )::BandedAntiRobinsonState
     n_leaves = nnodes(hmer)
     n_merges = n_leaves - 1
@@ -849,10 +853,10 @@ function hclust_ordered(
     return ordered_clustering(dd, htre, metric, tree_in_position, position_of_tree)
 end
 
-function ordered_clustering(
+Base.@nospecializeinfer function ordered_clustering(
     dd::AbstractMatrix,
     htre::HclustTrees{T},
-    metric::ReducibleMetric{T},
+    @nospecialize(metric::ReducibleMetric),
     tree_in_position::Vector{Int},
     position_of_tree::Vector{Int},
 )::HclustMerges{T} where {T <: Real}
@@ -928,10 +932,10 @@ function hclust_basic(d::AbstractMatrix, metric::ReducibleMetric{T})::HclustMerg
     return complete_clustering(dd, htre, metric)
 end
 
-function complete_clustering(
+Base.@nospecializeinfer function complete_clustering(
     dd::AbstractMatrix,
     htre::HclustTrees{T},
-    metric::ReducibleMetric{T},
+    @nospecialize(metric::ReducibleMetric),
 )::HclustMerges{T} where {T <: Real}
     NN = [1]      # nearest neighbors chain of tree indices, init by random tree index
     while ntrees(htre) > 1
@@ -1027,22 +1031,24 @@ function level_sort_key(level::AbstractVector, positions::AbstractVector{<:Integ
 end
 
 ## Cluster by one level of groups, or by two when the entries are also assigned to subgroups nested in these groups.
-function grouped_clustering_of(
-    d::AbstractMatrix,
-    groups::AbstractVector,
+Base.@nospecializeinfer function grouped_clustering_of(
+    @nospecialize(d::AbstractMatrix),
+    @nospecialize(groups::AbstractVector),
     ::Nothing,
     metric::ReducibleMetric{T},
 )::HclustMerges{T} where {T <: Real}
-    return hclust_grouped(d, groups, metric)
+    # `hclust_grouped` copies the distances, so it specializes on the distances.
+    return hclust_grouped(d, groups, metric)  # NOFLOSS
 end
 
-function grouped_clustering_of(
-    d::AbstractMatrix,
-    groups::AbstractVector,
-    subgroups::AbstractVector,
+Base.@nospecializeinfer function grouped_clustering_of(
+    @nospecialize(d::AbstractMatrix),
+    @nospecialize(groups::AbstractVector),
+    @nospecialize(subgroups::AbstractVector),
     metric::ReducibleMetric{T},
 )::HclustMerges{T} where {T <: Real}
-    return hclust_grouped(d, groups, subgroups, metric)
+    # `hclust_grouped` copies the distances, so it specializes on the distances.
+    return hclust_grouped(d, groups, subgroups, metric)  # NOFLOSS
 end
 
 ## The dense 1-based index of the level of each entry. A level specified by names is laid out by the clustering, so any
@@ -1060,10 +1066,10 @@ end
 ## Merge the trees of one group in the order of their positions; that is, `ordered_clustering` restricted to the trees
 ## of a single group. Both the group and the position of each tree are maintained as the trees are merged, the same way
 ## `grouped_clustering` maintains the group of each tree.
-function ordered_group_clustering(
+Base.@nospecializeinfer function ordered_group_clustering(
     dd::AbstractMatrix,
     htre::HclustTrees{T},
-    metric::ReducibleMetric{T},
+    @nospecialize(metric::ReducibleMetric),
     group_of_tree::Vector{Int},
     position_of_tree::AbstractVector,
     group_index::Int,
@@ -1110,13 +1116,13 @@ end
 
 ## Place the subgroups of each group; named subgroups are placed by the clustering, numbered ones in the order of their
 ## numbers.
-function place_subgroups(
+Base.@nospecializeinfer function place_subgroups(
     dd::AbstractMatrix,
     htre::HclustTrees{T},
-    metric::ReducibleMetric{T},
+    @nospecialize(metric::ReducibleMetric),
     ::AbstractVector{<:AbstractString},
     group_index_of_tree::Vector{Int},
-    ::AbstractVector,
+    @nospecialize(_subgroup_of_tree::AbstractVector),  # NOLINT
     n_groups::Integer,
 )::Nothing where {T <: Real}
     for group_index in 1:n_groups
@@ -1125,28 +1131,29 @@ function place_subgroups(
     return nothing
 end
 
-function place_subgroups(
+Base.@nospecializeinfer function place_subgroups(
     dd::AbstractMatrix,
     htre::HclustTrees{T},
-    metric::ReducibleMetric{T},
+    @nospecialize(metric::ReducibleMetric),
     ::AbstractVector{<:Integer},
     group_index_of_tree::Vector{Int},
-    subgroup_of_tree::AbstractVector,
+    @nospecialize(subgroup_of_tree::AbstractVector),
     n_groups::Integer,
 )::Nothing where {T <: Real}
     for group_index in 1:n_groups
-        ordered_group_clustering(dd, htre, metric, group_index_of_tree, subgroup_of_tree, group_index)
+        # `ordered_group_clustering` reads the subgroup of each tree, so it specializes on the subgroups.
+        ordered_group_clustering(dd, htre, metric, group_index_of_tree, subgroup_of_tree, group_index)  # NOFLOSS
     end
     return nothing
 end
 
 ## Cluster within each subgroup, then place the subgroups of each group, leaving one tree per group. The `htre` trees
 ## and the returned group of each of them are left for the caller to place the groups themselves.
-function collapse_subgroups(
+Base.@nospecializeinfer function collapse_subgroups(
     dd::AbstractMatrix,
     htre::HclustTrees{T},
-    metric::ReducibleMetric{T},
-    groups::AbstractVector,
+    @nospecialize(metric::ReducibleMetric),
+    @nospecialize(groups::AbstractVector),
     subgroups::AbstractVector{S},
 )::Vector{Int} where {T <: Real, S}
     group_index_per_entry = level_index_per_entry(groups)
@@ -1186,38 +1193,41 @@ end
 ## Named groups are placed by the clustering, and numbered groups in the order of their numbers, regardless of how the
 ## subgroups nested in them are placed. Numbering both levels therefore lays the entries out in the order of their
 ## (group, subgroup) pair.
-function hclust_grouped(
+Base.@nospecializeinfer function hclust_grouped(
     d::AbstractMatrix,
-    groups::AbstractVector{<:AbstractString},
-    subgroups::AbstractVector,
+    @nospecialize(groups::AbstractVector{<:AbstractString}),
+    @nospecialize(subgroups::AbstractVector),
     metric::ReducibleMetric{T},
 )::HclustMerges{T} where {T <: Real}
     dd = copyto!(Matrix{T}(undef, size(d)...), d)
     htre = HclustTrees{T}(size(d, 1))
-    collapse_subgroups(dd, htre, metric, groups, subgroups)
+    # `collapse_subgroups` builds a vector of the subgroups' element type, so it specializes on the subgroups.
+    collapse_subgroups(dd, htre, metric, groups, subgroups)  # NOFLOSS
     return complete_clustering(dd, htre, metric)
 end
 
-function hclust_grouped(
+Base.@nospecializeinfer function hclust_grouped(
     d::AbstractMatrix,
-    groups::AbstractVector{<:Integer},
-    subgroups::AbstractVector,
+    @nospecialize(groups::AbstractVector{<:Integer}),
+    @nospecialize(subgroups::AbstractVector),
     metric::ReducibleMetric{T},
 )::HclustMerges{T} where {T <: Real}
     dd = copyto!(Matrix{T}(undef, size(d)...), d)
     htre = HclustTrees{T}(size(d, 1))
-    position_of_tree = collapse_subgroups(dd, htre, metric, groups, subgroups)
+    # `collapse_subgroups` builds a vector of the subgroups' element type, so it specializes on the subgroups.
+    position_of_tree = collapse_subgroups(dd, htre, metric, groups, subgroups)  # NOFLOSS
     return ordered_clustering(dd, htre, metric, invperm(position_of_tree), position_of_tree)
 end
 
-function hclust_grouped(
+Base.@nospecializeinfer function hclust_grouped(
     d::AbstractMatrix,
-    groups::AbstractVector{<:Integer},
+    @nospecialize(groups::AbstractVector{<:Integer}),
     metric::ReducibleMetric{T},
 )::HclustMerges{T} where {T <: Real}
     dd = copyto!(Matrix{T}(undef, size(d)...), d)
     htre = HclustTrees{T}(size(d, 1))
-    group_of_tree = level_index_per_entry(groups)
+    # `level_index_per_entry` reads each group, so it specializes on the groups.
+    group_of_tree = level_index_per_entry(groups)  # NOFLOSS
     n_groups = maximum(group_of_tree)
     for group_index in 1:n_groups
         grouped_clustering(dd, htre, metric, group_of_tree, group_index)
@@ -1250,10 +1260,10 @@ function group_nearest_neighbor(d::AbstractMatrix, i::Integer, N::Integer, group
     return NNi, NNdist
 end
 
-function grouped_clustering(
+Base.@nospecializeinfer function grouped_clustering(
     dd::AbstractMatrix,
     htre::HclustTrees{T},
-    metric::ReducibleMetric{T},
+    @nospecialize(metric::ReducibleMetric),
     group_of_tree::Vector{Int},
     group_index::Int,
 )::Nothing where {T <: Real}
