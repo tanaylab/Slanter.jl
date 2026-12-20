@@ -61,14 +61,14 @@ A tuple with two vectors, which contain the order of the rows and the columns.
 When both the rows and the columns are reordered, the result is as good as its mirror (both orders reversed). Of the
 two, this returns the one closer to the original orders.
 """
-Base.@nospecializeinfer function slanted_orders(
+function slanted_orders(
     data::AbstractMatrix{<:Real};
     order_rows::Bool = true,
     order_cols::Bool = true,
     squared_order::Bool = true,
     same_order::Bool = false,
     discount_outliers::Bool = true,
-    @nospecialize(max_spin_count::Integer = 10),  # NOLINT
+    max_spin_count::Integer = 10,
 )::Tuple{AbstractVector{<:Integer}, AbstractVector{<:Integer}}
     @assert !same_order || (order_rows && order_cols)
     @assert !same_order || size(data, 1) == size(data, 2)
