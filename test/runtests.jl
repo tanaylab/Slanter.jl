@@ -169,8 +169,8 @@ end
     @assert length(rows_order) == n_rows
     @assert length(cols_order) == n_cols
 
-    rows_reorder = reorder_hclust(rows_hclust, rows_order).order
-    cols_reorder = reorder_hclust(cols_hclust, cols_order).order
+    rows_reorder = reorder_hclust(rows_hclust; order = rows_order).order
+    cols_reorder = reorder_hclust(cols_hclust; order = cols_order).order
 
     rclust_data = hclust_data[rows_reorder, cols_reorder]
     rclust_moment = compute_moment(rclust_data)
@@ -205,7 +205,7 @@ end
     heights = copy(clusters.heights)
     order = copy(clusters.order)
 
-    reordered = reorder_hclust(clusters, [4, 3, 2, 1])
+    reordered = reorder_hclust(clusters; order = [4, 3, 2, 1])
 
     # The input is left as it was.
     @test clusters.merges == merges
@@ -223,7 +223,7 @@ end
 
 @testset "reorder_hclust!single" begin
     clusters = hclust(zeros(1, 1))
-    reordered = reorder_hclust(clusters, [1])
+    reordered = reorder_hclust(clusters; order = [1])
     @test reordered.order == [1]
     @test size(reordered.merges, 1) == 0
 end

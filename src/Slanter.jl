@@ -294,7 +294,7 @@ function slanted_reorder(
 end
 
 """
-    reorder_hclust(clusters, order)
+    reorder_hclust(clusters; order)
 
 Given a clustering of some data, and some ideal order we'd like to use to visualize it, reorder
 (but do not modify) the clustering to be as consistent as possible with this ideal order.
@@ -308,7 +308,7 @@ Given a clustering of some data, and some ideal order we'd like to use to visual
 
 A reordered clustering which is consistent, wherever possible, with the ideal order.
 """
-function reorder_hclust(clusters::Hclust{T}, order::AbstractVector{<:Integer})::Hclust{T} where {T <: Real}
+function reorder_hclust(clusters::Hclust{T}; order::AbstractVector{<:Integer})::Hclust{T} where {T <: Real}
     old_of_new = order
     new_of_old = invperm(old_of_new)
 

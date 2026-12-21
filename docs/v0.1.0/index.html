@@ -133,9 +133,9 @@
 <div>
 <p>Reorder matrices rows and columns to move high values close to the diagonal.
 </p>
-<div class="admonition is-info" id="Note-9493f0c49dbad961">
+<div class="admonition is-info" id="Note-8000ca8bba7230">
 <header class="admonition-header">Note
-<a class="admonition-anchor" href="#Note-9493f0c49dbad961" title="Permalink">
+<a class="admonition-anchor" href="#Note-8000ca8bba7230" title="Permalink">
 </a>
 </header>
 <div class="admonition-body">
@@ -145,7 +145,9 @@
 <a href="index.html#Slanter.EnhancedHclust.ehclust">
 <code>ehclust
 </code>
-</a>, an extended version of [hclust]*https://github.com/JuliaStats/Clustering.jl/blob/master/src/hclust.jl).
+</a>, an extended version of 
+<a href="https://github.com/JuliaStats/Clustering.jl/blob/master/src/hclust.jl">hclust
+</a>.
 </p>
 </div>
 </div>
@@ -190,7 +192,7 @@
 <code>ehclust
 </code>
 </a> provides the 
-<code>:optimal
+<code>:gruvaeus_wainer
 </code> and 
 <code>:banded_anti_robinson
 </code> methods to reorder the branches. Still, the method here may be &quot;more suitable&quot; in specific circumstances (when the data depicts a clear gradient).
@@ -338,7 +340,7 @@
 <section>
 <div>
 <pre>
-<code class="language-julia hljs">reorder_hclust(clusters, order)
+<code class="language-julia hljs">reorder_hclust(clusters; order)
 </code>
 </pre>
 <p>Given a clustering of some data, and some ideal order we&#39;d like to use to visualize it, reorder (but do not modify) the clustering to be as consistent as possible with this ideal order.
@@ -379,7 +381,9 @@
 </summary>
 <section>
 <div>
-<p>Enhancements of [hclust]*https://github.com/JuliaStats/Clustering.jl/blob/master/src/hclust.jl)
+<p>Enhancements of 
+<a href="https://github.com/JuliaStats/Clustering.jl/blob/master/src/hclust.jl">hclust
+</a>.
 </p>
 </div>
 </section>
@@ -425,10 +429,8 @@
 <li>If 
 <code>branchorder
 </code> is 
-<code>:optimal
-</code> (or 
-<code>:barjoseph
-</code>), then we reorder the branches by the Gruvaeus and Wainer method (as R&#39;s 
+<code>:gruvaeus_wainer
+</code>, then we reorder the branches by the Gruvaeus and Wainer method (as R&#39;s 
 <code>gclus::reorder.hclust
 </code> does). Each merge places its two sub-trees so that their nearest end leaves are next to each other. This is a greedy heuristic, not the optimal leaf ordering of Bar-Joseph et al. The branches start in the order of 
 <code>:r
@@ -443,7 +445,7 @@
 </code> is 
 <code>:banded_anti_robinson
 </code>, then we start with the 
-<code>:optimal
+<code>:gruvaeus_wainer
 </code> order and improve it by the banded anti-Robinson method of Earle and Hurley (&quot;Advances in dendrogram seriation for application to visualization&quot;, Journal of Computational and Graphical Statistics, 2015, 
 <a href="https://doi.org/10.1080/10618600.2013.874295">doi:10.1080/10618600.2013.874295
 </a>), as R&#39;s 
@@ -453,9 +455,9 @@
 </code> or 
 <code>subgroups
 </code> keep the order of their numbers, as for 
-<code>:optimal
+<code>:gruvaeus_wainer
 </code>. This is slower than 
-<code>:optimal
+<code>:gruvaeus_wainer
 </code>.
 </li>
 <li>If 
