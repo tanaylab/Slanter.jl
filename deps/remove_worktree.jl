@@ -28,7 +28,8 @@ end
 
 # A worktree in a gate directory is reached through a link of the worktree's name. Its caches stay, since they serve the
 # live tree once it has the same files. The gate directory holds only links to the live trees beside the worktree, so
-# each is unlinked, never followed.
+# each is unlinked, never followed. The gate directory then becomes a link to the directory of the packages. The
+# methods in the caches name their files by paths in the gate directory, so these paths lead to the live files.
 if islink(WORKTREE_DIRECTORY)
     worktree_directory = realpath(WORKTREE_DIRECTORY)
     gate_directory = dirname(worktree_directory)
@@ -41,7 +42,8 @@ if islink(WORKTREE_DIRECTORY)
         rm(link_path)
     end
     rm(gate_directory)
-    println("Removed: $(WORKTREE_DIRECTORY) (and $(gate_directory))")
+    symlink("..", gate_directory)
+    println("Removed: $(WORKTREE_DIRECTORY) (and $(gate_directory), now a link to ..)")
     exit(0)
 end
 
