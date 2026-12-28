@@ -1,8 +1,8 @@
+using Slanter
 using Clustering
 using Distances
 using Documenter
 using Random
-using Slanter
 using Test
 
 Random.seed!(123456)
